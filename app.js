@@ -95,6 +95,7 @@ const ICONS = {
   enter: '<path d="M10 4h8.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H10"/><path d="M4 12h11M11 8l4 4-4 4"/>',
   logout: '<path d="M14 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H14"/><path d="M10 12h10M16 8l4 4-4 4"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8.5-8.5M16 7l3 3"/>',
+  lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 // 그림(코덱스가 그린 일러스트) — 불러오지 못하면 자리만 비운다
@@ -157,12 +158,14 @@ async function openMenu() {
     <a class="menu-item" href="#/join">${ico('enter')}방 참여</a>
     <a class="menu-item" href="#/new">${ico('plus')}방 개설</a>
     <div class="menu-sep"></div>
+    <button class="menu-item" type="button" data-pw>${ico('lock')}비밀번호 변경</button>
     <button class="menu-item" type="button" data-logout>${ico('logout')}로그아웃</button>
     <p class="menu-note small">다른 폰이나 브라우저에서는 같은 대화명과 비밀번호로 로그인하세요.</p>`;
   $menu.hidden = false; $meBtn.setAttribute('aria-expanded', 'true');
   $menu.querySelector('[data-logout]').addEventListener('click', async () => {
     closeMenu(); await fb.signOut(auth); toast('로그아웃했어요'); route();
   });
+  $menu.querySelector('[data-pw]').addEventListener('click', () => { closeMenu(); showPasswordModal(); });
   const box = document.getElementById('menuRooms');
   try {
     const rooms = await loadMyRooms();
@@ -241,6 +244,58 @@ async function logIn(name, pw) {
     }
     throw e;
   }
+}
+
+/* ───────────── 비밀번호 변경 ─────────────
+   들여온 Firebase 묶음에 updatePassword 가 없어, 지금 비밀번호로 다시 로그인해 확인한 뒤
+   Firebase 인증 REST(accounts:update)로 바꾸고 새 비밀번호로 다시 로그인해 둔다(바꾸면 전에 받은 로그인은 끊긴다). */
+const AUTH_REST = useEmulator ? 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1' : 'https://identitytoolkit.googleapis.com/v1';
+async function changePassword(oldPw, newPw) {
+  const email = S.user?.email;
+  if (!email) throw new Error('로그아웃한 뒤 다시 로그인해 주세요.');
+  quietAuth = true;
+  try {
+    try { await fb.signInWithEmailAndPassword(auth, email, realPw(oldPw)); }
+    catch (e) {
+      if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'].includes(e.code)) throw new Error('지금 비밀번호가 맞지 않아요.');
+      throw e;
+    }
+    const idToken = await auth.currentUser.getIdToken();
+    const apiKey = useEmulator ? 'demo-key' : firebaseConfig.apiKey;
+    const r = await fetch(`${AUTH_REST}/accounts:update?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken, password: realPw(newPw), returnSecureToken: true }),
+    });
+    if (!r.ok) {
+      console.error('password change', (await r.json().catch(() => ({})))?.error?.message || r.status);
+      throw new Error('비밀번호를 바꾸지 못했어요. 잠시 뒤에 다시 해 주세요.');
+    }
+    await fb.signInWithEmailAndPassword(auth, email, realPw(newPw));
+    S.user = auth.currentUser;
+  } finally { quietAuth = false; }
+}
+function showPasswordModal() {
+  openModal('비밀번호 변경', `<form id="pwForm" novalidate>
+      <label class="field"><span>지금 비밀번호</span><input type="password" name="old" maxlength="30" autocomplete="current-password"></label>
+      <label class="field"><span>새 비밀번호</span><input type="password" name="pw" maxlength="30" autocomplete="new-password" placeholder="4자 이상"></label>
+      <label class="field"><span>새 비밀번호 확인</span><input type="password" name="pw2" maxlength="30" autocomplete="new-password" placeholder="한 번 더 입력"></label>
+      <p class="muted small">바꾸면 다른 폰이나 브라우저에서는 새 비밀번호로 다시 로그인해야 해요. 방 비밀번호는 바뀌지 않아요.</p>
+      <button class="btn block" data-submit style="margin-top:16px">바꾸기</button>
+    </form>`, (el) => {
+    const f = el.querySelector('#pwForm');
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      busy(f.querySelector('[data-submit]'), async () => {
+        const old = f.old.value, pw = f.pw.value;
+        if (!old) throw new Error('지금 비밀번호를 넣어 주세요.');
+        if (pw.length < 4) throw new Error('새 비밀번호는 4자 이상이에요.');
+        if (pw !== f.pw2.value) throw new Error('새 비밀번호 확인이 맞지 않아요.');
+        if (pw === old) throw new Error('지금 비밀번호와 다르게 정해 주세요.');
+        await changePassword(old, pw);
+        closeModal(); toast('비밀번호를 바꿨어요.');
+      });
+    });
+  });
 }
 
 /* ───────────── 라우터 ───────────── */
