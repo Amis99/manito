@@ -461,3 +461,37 @@ details.recover[open] summary { margin-bottom: 14px; }
 
 .hero .eyebrow { margin-top: 4px; }
 #meName { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbtn .chev { width: 13px; height: 13px; margin-left: -2px; opacity: .65; transition: transform .15s; }
+.topbtn[aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+/* 프로필 메뉴 */
+.menu {
+  position: absolute; top: calc(var(--top) - 4px); right: 14px; z-index: 30;
+  width: min(300px, calc(100vw - 28px)); max-height: calc(100vh - var(--top) - 20px); overflow-y: auto;
+  padding: 8px; border-radius: 16px; background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line), 0 22px 44px -20px rgba(60, 30, 20, .4);
+}
+.menu-head { padding: 10px 12px 8px; font-size: 14px; color: var(--ink-2); }
+.menu-head b { color: var(--ink); font-size: 15.5px; }
+.menu-label { margin: 6px 12px 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.menu-note { margin: 6px 12px 10px; font-size: 13.5px; line-height: 1.55; color: var(--muted); }
+.menu-note.small { font-size: 12px; margin-top: 4px; }
+.menu-item, .menu-room {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; border: 0; border-radius: 10px;
+  background: none; color: var(--ink); font-size: 15px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.menu-item:hover, .menu-room:hover { background: var(--bg); }
+.menu-item .ico { color: var(--ink-2); }
+.menu-room { justify-content: space-between; font-weight: 500; }
+.menu-room .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-room.on { background: var(--accent-l); }
+.menu-sep { height: 1px; margin: 6px 4px; background: var(--line-2); }
+
+/* 방 비밀번호 */
+.join-form { margin-top: 22px; text-align: left; }
+.room-pw { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: 14.5px; color: var(--ink-2); }
+.room-pw .ico { width: 16px; height: 16px; color: var(--gold); }
+.room-pw b { color: var(--ink); letter-spacing: .02em; user-select: all; }
+.check { display: flex; align-items: center; gap: 10px; margin: 4px 0 10px; font-size: 15px; cursor: pointer; }
+.check input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }

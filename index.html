@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>우리끼리 마니또 · 국어농장 강사 소통방</title>
+  <title>우리끼리 마니또</title>
   <meta name="description" content="카톡 대화명으로 참가하고, 익명으로 편지와 기프티콘을 주고받는 마니또">
-  <meta property="og:title" content="우리끼리 마니또 · 국어농장 강사 소통방">
-  <meta property="og:description" content="링크를 눌러 카톡 대화명과 비밀번호로 참가하세요!">
+  <meta property="og:title" content="우리끼리 마니또">
+  <meta property="og:description" content="카톡 대화명으로 가입하고 방 비밀번호를 넣어 참가하세요!">
   <meta property="og:image" content="https://amis99.github.io/manito/img/og.jpg">
   <meta name="theme-color" content="#faf6f1">
   <link rel="icon" href="img/icon.png">
@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Gowun+Dodum&family=Gaegu:wght@400;700&family=Nanum+Pen+Script&family=Hi+Melody&family=Gamja+Flower&display=swap">
-  <link rel="stylesheet" href="style.css?v=20261205c">
+  <link rel="stylesheet" href="style.css?v=20261205d">
 </head>
 <body>
   <header class="topbar">
@@ -24,14 +24,16 @@
       <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5V20h14v-7.5M12 8.5V20"/><path d="M12 8.5c-1.4-3-5-3.6-5-1.2 0 1.2 2.5 1.2 5 1.2zm0 0c1.4-3 5-3.6 5-1.2 0 1.2-2.5 1.2-5 1.2z"/></svg>
       우리끼리 마니또
     </a>
-    <button class="topbtn" id="meBtn" hidden>
+    <button class="topbtn" id="meBtn" aria-haspopup="menu" aria-expanded="false" hidden>
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.6 7-5.6s6.2 2 7 5.6"/></svg>
       <span id="meName">내 계정</span>
+      <svg class="ico chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
+    <nav id="menu" class="menu" hidden></nav>
   </header>
   <main id="app"><div class="loading">불러오는 중…</div></main>
   <div id="modal" class="modal" hidden></div>
   <div id="toast" class="toast" hidden></div>
-  <script type="module" src="app.js?v=20261205c"></script>
+  <script type="module" src="app.js?v=20261205d"></script>
 </body>
 </html>
