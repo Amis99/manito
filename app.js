@@ -5,11 +5,14 @@ import { firebaseConfig } from './firebase-config.js';
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');
 const $toast = document.getElementById('toast');
-const $codeBtn = document.getElementById('codeBtn');
+const $meBtn = document.getElementById('meBtn');
 
 const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname);
 const useEmulator = isLocalHost && new URLSearchParams(location.search).has('emulator');
 const configured = useEmulator || Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
+// 운영하는 방은 하나뿐이다(12/5 선생님 「지금 만든 한 방만 운영할 거야」)
+const ROOM_ID = (useEmulator && new URLSearchParams(location.search).get('room')) || 'JsRfm2NmrrDl7xGYRT6p';
+const ROOM_TITLE = '국어농장 강사 소통방';
 
 const PAPERS = [
   ['cream', '줄노트'], ['pink', '핑크체크'], ['xmas', '크리스마스'], ['snow', '눈꽃'],
@@ -19,8 +22,8 @@ const FONTS = [['gaegu', '개구체'], ['pen', '나눔손글씨 펜'], ['melody'
 const PAPER_IDS = PAPERS.map(p => p[0]);
 const FONT_IDS = FONTS.map(f => f[0]);
 const AVATAR_COLORS = ['#ffd6dc', '#ffe8c2', '#d9f2e3', '#dbe8ff', '#efdcff', '#fff1b8', '#ffd9c7', '#d2f1f4'];
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const CODE_DOMAIN = 'manito-code.example.com';
+const CODE_DOMAIN = 'manito-code.example.com';      // 옛 입장 코드 계정 — 이 주소로 로그인된 기기는 로그아웃시킨다
+const NAME_DOMAIN = 'member.manito.example.com';    // 카톡 대화명 계정
 const MAX_IMAGE_CHARS = 900000;
 // 기기 시계와 서버 시계 차이를 감안한 여유(로컬 에뮬레이터 테스트 때만 짧게)
 const SKEW_MS = useEmulator ? 1500 : 15000;
@@ -41,14 +44,16 @@ const randomString = (len, chars) => {
   const buf = new Uint32Array(len); crypto.getRandomValues(buf);
   return Array.from(buf, n => chars[n % chars.length]).join('');
 };
-const newCode = () => { const s = randomString(8, CODE_CHARS); return `${s.slice(0, 4)}-${s.slice(4)}`; };
-const normalizeCode = (raw) => {
-  const s = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return s.length === 8 ? `${s.slice(0, 4)}-${s.slice(4)}` : null;
-};
-const codeEmail = (code) => `${code.replace('-', '').toLowerCase()}@${CODE_DOMAIN}`;
-const getStoredCode = () => { try { return localStorage.getItem('manito.code'); } catch { return null; } };
-const setStoredCode = (c) => { try { localStorage.setItem('manito.code', c); } catch { /* 저장 불가 환경 */ } };
+const normName = (v) => String(v || '').normalize('NFC').trim().replace(/\s+/g, ' ');
+// 대화명 → 로그인용 계정 주소(대화명 하나에 계정 하나 · 영문 대소문자는 같게 본다)
+async function nameEmail(name) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normName(name).toLowerCase())));
+  return `m${Array.from(hash.slice(0, 20), b => b.toString(16).padStart(2, '0')).join('')}@${NAME_DOMAIN}`;
+}
+// Firebase 는 6자 이상만 받아서, 사람이 정한 비밀번호(4자 이상) 앞에 글자를 붙여 쓴다
+const realPw = (pw) => `manito:${pw}`;
+const getStoredName = () => { try { return localStorage.getItem('manito.name') || ''; } catch { return ''; } };
+const setStoredName = (n) => { try { localStorage.setItem('manito.name', n); } catch { /* 저장 불가 환경 */ } };
 const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 무시 */ } };
 
@@ -90,8 +95,6 @@ function remainHTML(ms) {
   const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
   return [d && `${d}<em>일</em>`, h && `${h}<em>시간</em>`, `${mm}<em>분</em>`].filter(Boolean).join('');
 }
-// 비밀 코드(ABCD-2345)를 대화명 칸에 잘못 붙여 넣는 경우를 막는다
-const looksLikeCode = (s) => /^[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(s.replace(/\s/g, ''));
 function toast(msg, ms = 2400) {
   $toast.textContent = msg; $toast.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => { $toast.hidden = true; }, ms);
@@ -131,104 +134,43 @@ function openModal(title, html, onMount) {
 function closeModal() { $modal.hidden = true; $modal.innerHTML = ''; document.body.style.overflow = ''; }
 $modal.addEventListener('click', (e) => { if (e.target === $modal || e.target.closest('[data-close]')) closeModal(); });
 
-/* ───────────── 계정(내 비밀 코드) ─────────────
-   방에 들어오는 코드가 아니라 «이 사람»을 다른 기기·브라우저에서 다시 불러오는 비밀 코드다.
-   처음 만들 때 창을 저절로 띄우면 방 코드로 알고 단톡방에 올리거나 대화명 칸에 붙여 넣는 일이 생겨(12/5) 띄우지 않는다. */
-function showCodeModal() {
-  const code = getStoredCode();
-  openModal('내 비밀 코드', `
-    ${code ? `<p class="muted">카톡 안 브라우저와 크롬처럼 <b>다른 곳에서 열면</b> 내 참가 정보가 보이지 않아요. 그럴 때 이 코드를 넣으면 다시 불러와요.</p>
-      <div class="codebox">${esc(code)}</div>
-      <p class="warn">방에 들어오는 코드가 아니에요. 단톡방에 올리거나 다른 사람에게 알려 주면, 그 사람이 나로 들어와 내 참가 정보를 바꿀 수 있어요.</p>
-      <p class="muted small">캡처해 두거나 나만 보는 메모에 적어 두세요. 대화명 칸에 적는 것도 아니에요.</p>
-      <button class="btn block" data-close style="margin-top:16px">확인했어요</button>`
-    : '<p>이 기기에는 코드가 저장되어 있지 않아요.</p>'}
-    <div class="textlinks"><button class="linkbtn" data-logout>이 기기에서 로그아웃</button></div>`, (el) => {
+/* ───────────── 로그인(카톡 대화명 + 비밀번호) ─────────────
+   대화명 하나에 계정 하나다. 같은 대화명으로는 한 사람만 가입하므로 남이 내 참가 정보를 덮어쓸 수 없다.
+   12/5 입장 코드를 없앴다 — 방에 들어오는 코드로 알고 단톡방에 올리거나 대화명 칸에 붙여 넣는 일이 생겼다. */
+function showAccountModal() {
+  const name = S.me?.name || getStoredName();
+  openModal('내 계정', `<p><b>${esc(name || '알 수 없음')}</b>님으로 로그인되어 있어요.</p>
+    <p class="muted small">다른 폰이나 브라우저에서는 같은 대화명과 비밀번호로 로그인하세요.</p>
+    <button class="btn line block" data-logout style="margin-top:18px">로그아웃</button>`, (el) => {
     el.querySelector('[data-logout]').addEventListener('click', async () => {
-      if (!confirm('이 기기에서 로그아웃할까요? 비밀 코드를 메모해 두었는지 확인하세요.')) return;
-      await fb.signOut(auth); try { localStorage.removeItem('manito.code'); } catch { /* 무시 */ }
-      closeModal(); toast('로그아웃했어요'); route();
+      await fb.signOut(auth); closeModal(); toast('로그아웃했어요'); route();
     });
   });
 }
-$codeBtn.addEventListener('click', () => showCodeModal());
-
-async function ensureAccount() {
-  if (auth.currentUser) return auth.currentUser;
-  quietAuth = true;
+$meBtn.addEventListener('click', () => showAccountModal());
+function updateMeBtn() {
+  $meBtn.hidden = !S.user;
+  const el = document.getElementById('meName'); if (el) el.textContent = S.me?.name || getStoredName() || '내 계정';
+}
+async function signUp(name, pw) {
   try {
-    for (let i = 0; i < 4; i++) {
-      const code = newCode();
-      try {
-        const cred = await fb.createUserWithEmailAndPassword(auth, codeEmail(code), code);
-        setStoredCode(code);
-        S.user = cred.user;
-        return cred.user;
-      } catch (e) {
-        if (e.code !== 'auth/email-already-in-use') throw e;
-      }
-    }
-    throw new Error('계정을 만들지 못했어요. 다시 시도해 주세요.');
-  } finally { quietAuth = false; }
+    const cred = await fb.createUserWithEmailAndPassword(auth, await nameEmail(name), realPw(pw));
+    S.user = cred.user; setStoredName(name); return cred.user;
+  } catch (e) {
+    if (e.code === 'auth/email-already-in-use') throw new Error('이미 이 대화명으로 가입한 사람이 있어요. 본인이면 「로그인」을 눌러 비밀번호를 넣고, 아니면 구분되게 적어 주세요. (예: 김선생2)');
+    throw e;
+  }
 }
-// verify(user) 가 false 를 돌려주면(본인이 아니라고 하면) 들어가지 않고 원래 계정으로 되돌린다
-async function loginWithCode(raw, verify) {
-  const code = normalizeCode(raw);
-  if (!code) throw new Error('비밀 코드는 영문·숫자 8자리예요. (예: ABCD-2345)');
-  const prev = getStoredCode();
-  quietAuth = true;
+async function logIn(name, pw) {
   try {
-    let cred;
-    try { cred = await fb.signInWithEmailAndPassword(auth, codeEmail(code), code); }
-    catch (e) {
-      if (['auth/invalid-credential', 'auth/user-not-found', 'auth/wrong-password', 'auth/invalid-email'].includes(e.code)) {
-        throw new Error('코드를 찾을 수 없어요. 다시 확인해 주세요.');
-      }
-      throw e;
+    const cred = await fb.signInWithEmailAndPassword(auth, await nameEmail(name), realPw(pw));
+    S.user = cred.user; setStoredName(name); return cred.user;
+  } catch (e) {
+    if (['auth/invalid-credential', 'auth/user-not-found', 'auth/wrong-password', 'auth/invalid-email'].includes(e.code)) {
+      throw new Error('대화명이나 비밀번호가 맞지 않아요. 처음이라면 「처음 참가」를 눌러 주세요.');
     }
-    S.user = cred.user;
-    if (verify && !(await verify(cred.user))) {
-      await fb.signOut(auth); S.user = null;
-      if (prev && prev !== code) {
-        try { S.user = (await fb.signInWithEmailAndPassword(auth, codeEmail(prev), prev)).user; } catch { /* 되돌리지 못하면 로그아웃 상태로 둔다 */ }
-      }
-      if (!S.user) { try { localStorage.removeItem('manito.code'); } catch { /* 무시 */ } }
-      return null;
-    }
-    setStoredCode(code);
-    return cred.user;
-  } finally { quietAuth = false; }
-}
-function loginForm(title = '내 비밀 코드') {
-  return `<form data-login>
-    <label class="field" style="margin:0"><span>${title}</span>
-      <div class="inline"><input type="text" name="code" placeholder="ABCD-2345" autocomplete="off" autocapitalize="characters" maxlength="12" required>
-      <button class="btn">불러오기</button></div></label></form>`;
-}
-// 방 안에서 코드로 들어올 때, 그 코드가 이미 참가한 사람의 것이면 본인인지 먼저 묻는다
-function bindLogin(root) {
-  root.querySelectorAll('form[data-login]').forEach(f => f.addEventListener('submit', (e) => {
-    e.preventDefault();
-    busy(f.querySelector('button'), async () => {
-      const roomId = S.roomId;
-      const user = await loginWithCode(f.code.value, async (u) => {
-        if (!roomId) return true;
-        let name = null;
-        try { const m = await fb.getDoc(fb.doc(db, 'rooms', roomId, 'members', u.uid)); name = m.exists() ? m.data().name : null; } catch { /* 확인하지 못하면 묻지 않는다 */ }
-        if (!name) return true;
-        return confirm(`이 비밀 코드는 「${name}」님의 코드예요.\n${name}님 본인이 맞나요?\n\n본인이 아니면 '취소'를 누르세요. 다른 사람의 코드로 들어가면 그 사람의 참가 정보가 바뀔 수 있어요.`);
-      });
-      if (!user) { toast('들어가지 않았어요'); route(); return; }
-      toast('다시 오셨네요!'); closeModal(); route();
-    });
-  }));
-}
-async function rememberRoom(roomId) {
-  const ref = fb.doc(db, 'users', S.user.uid);
-  const snap = await fb.getDoc(ref);
-  const rooms = (snap.exists() ? snap.data().rooms || [] : []).filter(r => r !== roomId);
-  rooms.unshift(roomId);
-  await fb.setDoc(ref, { rooms: rooms.slice(0, 100), updatedAt: fb.serverTimestamp() });
+    throw e;
+  }
 }
 
 /* ───────────── 라우터 ───────────── */
@@ -240,118 +182,74 @@ function cleanup() {
 function route() {
   if (!S.authReady) return;
   cleanup(); closeModal();
-  $codeBtn.hidden = !S.user;
-  const h = location.hash.replace(/^#\/?/, '');
-  const [page, id] = h.split('/');
+  updateMeBtn();
   window.scrollTo(0, 0);
-  if (page === 'new') return renderCreate();
-  if (page === 'r' && id) return openRoom(id);
-  return renderHome();
+  // 옛 주소(#/r/…, #/new)로 들어와도 하나뿐인 방을 연다
+  if (location.hash && location.hash !== '#/') history.replaceState(null, '', location.pathname + location.search);
+  if (!S.user) return renderAuth();
+  return openRoom(ROOM_ID);
 }
 window.addEventListener('hashchange', route);
 
-/* ───────────── 홈 ───────────── */
-async function renderHome() {
+/* ───────────── 로그인 화면 ───────────── */
+function renderAuth(mode = getStoredName() ? 'login' : 'join') {
   $app.innerHTML = `
-    <section class="sec hero">
-      ${art('hero', 'lg')}
-      <h1 class="display">우리끼리 마니또</h1>
-      <p class="lead">카톡 대화명으로 참가하고, 몰래 편지와 기프티콘을 보내요.<br>마감날에는 나의 마니또가 누구였는지 맞혀 보세요.</p>
-      <a class="btn block" href="#/new">새 마니또 방 만들기${ico('arrow')}</a>
-    </section>
-    <section class="sec" id="myRooms"></section>
+    <section class="sec hero">${art('hero', 'lg')}<p class="eyebrow">우리끼리 마니또</p><h1 class="display">${esc(ROOM_TITLE)}</h1>
+      <p class="lead">카톡 대화명과 비밀번호로 참가해요.<br>다른 폰에서도 같은 대화명과 비밀번호로 들어올 수 있어요.</p></section>
     <section class="sec">
-      <h2 class="sec-title">이렇게 진행돼요</h2>
-      <ol class="steps">
-        <li>누구든 방을 만들어 <b>참가 링크</b>를 카톡방에 공유해요. (방장 없이 진행돼요)</li>
-        <li>링크를 누른 친구들이 <b>카톡 대화명</b>을 입력해 참가해요. 100명이 넘어도 괜찮아요.</li>
-        <li><b>모집 마감 시각</b>이 되면 자동으로 매칭되어, 각자 몰래 챙겨 줄 친구(마니띠)가 정해져요.</li>
-        <li><b>편지지</b>를 골라 편지를 쓰고 <b>기프티콘 사진</b>을 보내요. 받는 사람에겐 이름 대신 “나의 마니또”로만 보여요.</li>
-        <li>마감날 <b>나의 마니또가 누구인지</b> 맞히고, 마니또 마감 시각이 지나면 <b>전체 결과표</b>가 공개돼요.</li>
-      </ol>
-    </section>`;
-  const box = document.getElementById('myRooms');
-  if (!S.user) {
-    box.innerHTML = `<h2 class="sec-title">이미 참가한 적이 있나요?</h2>
-      <p class="muted small">다른 기기나 브라우저에서 참가했다면 내 비밀 코드로 내 방을 불러올 수 있어요. 처음이라면 받은 링크로 들어가면 돼요.</p>${loginForm('내 비밀 코드')}`;
-    bindLogin(box);
-    return;
-  }
-  box.innerHTML = `<h2 class="sec-title">내 마니또 방</h2><div class="list-rooms" id="roomList"><p class="muted">불러오는 중…</p></div>`;
-  try {
-    const snap = await fb.getDoc(fb.doc(db, 'users', S.user.uid));
-    const ids = snap.exists() ? snap.data().rooms || [] : [];
-    const rooms = (await Promise.all(ids.slice(0, 30).map(async id => {
-      try { const r = await fb.getDoc(fb.doc(db, 'rooms', id)); return r.exists() ? { id, ...r.data() } : null; } catch { return null; }
-    }))).filter(Boolean);
-    const list = document.getElementById('roomList');
-    if (!list) return;
-    list.innerHTML = rooms.length ? rooms.map(r => {
-      const now = Date.now(), end = toDate(r.endAt), mAt = toDate(r.matchAt);
-      const status = now >= end ? (r.matched ? '<span class="pill green">결과 공개</span>' : '<span class="pill gray">종료</span>')
-        : r.matched ? '<span class="pill">진행 중</span>' : now < mAt ? '<span class="pill gold">모집 중</span>' : '<span class="pill gold">매칭 대기</span>';
-      return `<a href="#/r/${esc(r.id)}"><span class="t">${esc(r.title)}<small class="muted">마감 ${esc(fmtShort(end))}</small></span>${status}</a>`;
-    }).join('') : '<p class="muted">아직 참가한 방이 없어요. 받은 링크로 들어가거나 새 방을 만들어 보세요.</p>';
-  } catch (e) { console.error(e); }
-}
-
-/* ───────────── 방 만들기 ───────────── */
-function renderCreate() {
-  const matchAt = new Date(); matchAt.setDate(matchAt.getDate() + 1); matchAt.setHours(21, 0, 0, 0);
-  const end = new Date(matchAt); end.setDate(end.getDate() + 7); end.setHours(18, 0, 0, 0);
-  const guess = new Date(end); guess.setHours(0, 0, 0, 0);
-  $app.innerHTML = `
-    <section class="sec" style="padding-top:20px">
-      <h1 class="display">새 마니또 방</h1>
-      <p class="lead" style="font-size:14.5px">방장 없이 정해진 일정대로 저절로 진행돼요. <b>만든 뒤에는 일정을 바꿀 수 없으니</b> 신중히 정해 주세요.</p>
-      <form id="createForm" style="margin-top:22px">
-        <label class="field"><span>방 이름</span><input type="text" name="title" maxlength="40" placeholder="예) 3학년 연말 마니또" required></label>
-        <div class="form-group"><p class="sec-title">일정</p>
-        <label class="field"><span>① 참가 모집 마감 (자동 매칭)</span><input type="datetime-local" name="matchAt" value="${toLocalInput(matchAt)}" required>
-          <small>이 시각까지 링크로 참가할 수 있어요. 시각이 지나면 자동으로 마니또가 정해져요. (3명 이상, 최대 ${MAX_MEMBERS}명)</small></label>
-        <label class="field"><span>② 마니또 맞히기 시작</span><input type="datetime-local" name="guessFrom" value="${toLocalInput(guess)}" required>
-          <small>이때부터 마니또 마감 전까지 “나의 마니또”가 누구인지 맞힐 수 있어요. 기본값은 마감날 0시예요.</small></label>
-        <label class="field"><span>③ 마니또 마감 · 결과 공개</span><input type="datetime-local" name="endAt" value="${toLocalInput(end)}" required>
-          <small>이 시각까지 편지·기프티콘을 주고받고, 시각이 지나면 전체 결과표가 공개돼요.</small></label>
-        </div>
-        <div class="form-group"><p class="sec-title">선택 사항</p>
-        <label class="field"><span>선물 예산</span><input type="text" name="budget" maxlength="30" placeholder="예) 5,000원 이내"></label>
-        <label class="field"><span>공지</span><textarea name="notice" maxlength="300" rows="3" placeholder="예) 하루에 한 번 이상 편지 보내기!"></textarea></label>
-        <label class="field"><span>내 카톡 대화명</span><input type="text" name="myName" maxlength="20" placeholder="나도 참가하려면 입력">
-          <small>비워 두면 방만 만들고 참가하지 않아요. 나중에 링크로 참가해도 돼요.</small></label>
-        </div>
-        <button class="btn block" style="margin-top:8px">방 만들기</button>
+      <div class="seg"><button type="button" data-auth="join">처음 참가</button><button type="button" data-auth="login">로그인</button></div>
+      <form id="authForm" novalidate>
+        <label class="field"><span>카톡 대화명</span><input type="text" name="name" maxlength="20" autocomplete="username" placeholder="카톡방에서 쓰는 이름 그대로">
+          <small data-only="join">다른 사람들이 이 이름을 보고 마니또를 맞혀요. 편지·선물에는 이름이 표시되지 않아요.</small></label>
+        <label class="field"><span>비밀번호</span><input type="password" name="pw" maxlength="30" placeholder="4자 이상">
+          <small data-only="join">다른 폰에서 들어올 때 필요해요. 다시 찾을 수 없으니 잊지 않을 것으로 정해 주세요.</small></label>
+        <label class="field" data-only="join"><span>비밀번호 확인</span><input type="password" name="pw2" maxlength="30" placeholder="한 번 더 입력"></label>
+        <button class="btn block" data-submit></button>
       </form>
     </section>`;
-  const f = document.getElementById('createForm');
-  f.endAt.addEventListener('change', () => {
-    const e = fromLocalInput(f.endAt.value), m = fromLocalInput(f.matchAt.value); if (!e) return;
-    const g = new Date(e); g.setHours(0, 0, 0, 0); f.guessFrom.value = toLocalInput(m && g < m ? m : g);
-  });
+  const f = document.getElementById('authForm');
+  const sync = () => {
+    $app.querySelectorAll('[data-auth]').forEach(b => b.classList.toggle('on', b.dataset.auth === mode));
+    f.querySelectorAll('[data-only=join]').forEach(x => { x.hidden = mode !== 'join'; });
+    f.pw.autocomplete = mode === 'join' ? 'new-password' : 'current-password';
+    f.querySelector('[data-submit]').textContent = mode === 'join' ? '참가하기' : '로그인';
+  };
+  $app.querySelectorAll('[data-auth]').forEach(b => b.addEventListener('click', () => { mode = b.dataset.auth; sync(); }));
+  if (getStoredName()) f.name.value = getStoredName();
   f.addEventListener('submit', (e) => {
     e.preventDefault();
-    busy(f.querySelector('button'), async () => {
-      const title = f.title.value.trim();
-      const matchAt = fromLocalInput(f.matchAt.value), guessFrom = fromLocalInput(f.guessFrom.value), endAt = fromLocalInput(f.endAt.value);
-      if (!title) throw new Error('방 이름을 입력해 주세요.');
-      if (!matchAt || matchAt.getTime() < Date.now() + MIN_LEAD_MS) throw new Error('모집 마감은 지금보다 1분 이상 뒤여야 해요.');
-      if (!guessFrom || guessFrom < matchAt) throw new Error('맞히기 시작은 모집 마감과 같거나 뒤여야 해요.');
-      if (!endAt || endAt < guessFrom) throw new Error('마니또 마감은 맞히기 시작과 같거나 뒤여야 해요.');
-      const myName = f.myName.value.trim();
-      if (myName && looksLikeCode(myName)) throw new Error('비밀 코드가 아니라 카톡 대화명을 적어 주세요.');
-      await ensureAccount();
-      const ref = fb.doc(fb.collection(db, 'rooms'));
-      await fb.setDoc(ref, {
-        title, notice: f.notice.value.trim(), budget: f.budget.value.trim(), creatorUid: S.user.uid, matched: false,
-        matchAt: fb.Timestamp.fromDate(matchAt), guessFrom: fb.Timestamp.fromDate(guessFrom), endAt: fb.Timestamp.fromDate(endAt),
-        createdAt: fb.serverTimestamp(),
-      });
-      if (myName) await fb.setDoc(fb.doc(db, 'rooms', ref.id, 'members', S.user.uid), { name: myName, joinedAt: fb.serverTimestamp() });
-      await rememberRoom(ref.id);
-      location.hash = `#/r/${ref.id}`;
-      setTimeout(() => toast('방을 만들었어요! 참가 링크를 공유해 주세요.'), 400);
+    busy(f.querySelector('[data-submit]'), async () => {
+      const name = normName(f.name.value), pw = f.pw.value;
+      if (!name) throw new Error('카톡 대화명을 입력해 주세요.');
+      if (pw.length < 4) throw new Error('비밀번호는 4자 이상이에요.');
+      if (mode === 'join' && pw !== f.pw2.value) throw new Error('비밀번호 확인이 맞지 않아요.');
+      quietAuth = true;
+      try {
+        if (mode === 'login') { await logIn(name, pw); toast(`${name}님, 다시 오셨네요!`); return; }
+        await signUp(name, pw);
+        try {
+          S.roomId = ROOM_ID;
+          const r = await fb.getDoc(roomRef());
+          if (!r.exists()) throw new Error('방을 찾을 수 없어요.');
+          if (Date.now() >= ms(r.data().matchAt)) throw new Error('모집이 마감되어 새로 참가할 수 없어요.');
+          await assertNameFree(name);
+          await fb.setDoc(roomRef('members', S.user.uid), { name, joinedAt: fb.serverTimestamp() });
+        } catch (err) {
+          // 참가하지 못했으면 방금 만든 계정을 지워 같은 대화명으로 다시 시도할 수 있게 한다
+          await S.user?.delete().catch(() => fb.signOut(auth).catch(() => {}));
+          S.user = null;
+          throw err;
+        }
+        toast('참가 완료! 모집 마감 후 매칭돼요.');
+      } finally {
+        // 들어왔으면 방을 열고, 못 들어왔으면 적은 내용을 그대로 둔다
+        quietAuth = false;
+        S.user = auth.currentUser;
+        if (S.user) route();
+      }
     });
   });
+  sync();
 }
 
 /* ───────────── 방 ───────────── */
@@ -371,30 +269,20 @@ function getPhase() {
   if (now >= ms(r.endAt)) return 'reveal';
   return now >= ms(r.guessFrom) ? 'guess' : 'play';
 }
-const shareLink = () => `${location.origin}${location.pathname}#/r/${S.roomId}`;
+const shareLink = () => `${location.origin}${location.pathname}${location.search}`;
 
 function openRoom(id) {
   S.roomId = id;
   $app.innerHTML = '<div class="loading">방 정보를 불러오는 중…</div>';
-  if (!S.user) {
-    $app.innerHTML = `
-      <section class="sec hero">${art('hero', 'lg')}<h1 class="display">마니또 초대장이<br>도착했어요</h1>
-        <p class="lead">아래 단추를 누르고 <b>카톡 대화명</b>을 적으면 참가 완료예요.</p>
-        <button class="btn block" id="startBtn">참가하러 가기${ico('arrow')}</button></section>
-      <section class="sec"><details class="recover"><summary>다른 기기·브라우저에서 이미 참가했나요?</summary><p class="muted small">그때 만든 <b>내 비밀 코드</b>를 넣으면 내 참가 정보를 불러와요. 처음 참가한다면 위의 단추를 누르세요.</p>${loginForm('내 비밀 코드')}</details></section>`;
-    bindLogin($app);
-    document.getElementById('startBtn').addEventListener('click', (e) => busy(e.currentTarget, async () => { await ensureAccount(); route(); }));
-    return;
-  }
   S.unsub.push(fb.onSnapshot(roomRef(), (snap) => {
-    if (!snap.exists()) { $app.innerHTML = `<section class="sec state">${art('mask', 'sm')}<h2>방을 찾을 수 없어요</h2><p class="lead">링크가 맞는지 확인해 주세요.</p><a class="btn" href="#/" style="margin-top:18px">처음으로</a></section>`; return; }
+    if (!snap.exists()) { $app.innerHTML = `<section class="sec state">${art('mask', 'sm')}<h2>방을 찾을 수 없어요</h2><p class="lead">방을 연 선생님께 말씀해 주세요.</p></section>`; return; }
     const first = !S.room;
     S.room = snap.data();
     if (first) {
       // 내 참가 정보(1건)만 실시간으로 확인 — 100명 이상이어도 읽기 비용이 늘지 않도록 전체 명단은 필요할 때만 불러옴
       S.unsub.push(fb.onSnapshot(roomRef('members', S.user.uid), (m) => {
         const was = S.me; S.me = m.exists() ? { id: m.id, ...m.data() } : null;
-        if (S.me && !was) rememberRoom(S.roomId).catch(() => {});
+        updateMeBtn();
         if (Boolean(was) !== Boolean(S.me) || was === undefined) { refreshCount(); renderRoom(); }
       }));
       refreshCount();
@@ -505,20 +393,20 @@ function renderRecruit() {
   let html = '';
   if (!S.me) {
     const full = S.count != null && S.count >= MAX_MEMBERS;
+    const myName = getStoredName();
     html += full ? `<section class="sec state"><h2>정원(${MAX_MEMBERS}명)이 다 찼어요</h2></section>`
-      : `<section class="sec"><h2>참가하기</h2>
-      <form id="joinForm" style="margin-top:14px"><label class="field"><span>카톡 대화명</span>
-        <input type="text" name="name" maxlength="20" placeholder="카톡방에서 쓰는 이름 그대로" required>
-        <small>다른 친구들이 이 이름을 보고 마니또를 맞혀요. 편지·선물에는 이름이 표시되지 않아요.</small></label>
-        <button class="btn block">참가하기</button></form></section>`;
+      : `<section class="sec state"><h2>아직 참가하지 않았어요</h2>
+      <p class="lead">${myName ? `<b>${esc(myName)}</b>(으)로 로그인되어 있어요.` : '로그인한 대화명을 알 수 없어요. 로그아웃한 뒤 다시 로그인해 주세요.'}</p>
+      ${myName ? `<button class="btn block" data-act="rejoin" style="margin-top:18px">${esc(myName)}(으)로 참가하기</button>` : ''}
+      <div class="textlinks"><button class="linkbtn" data-act="logout">다른 대화명으로 참가하기(로그아웃)</button></div></section>`;
   } else {
     html += `<section class="sec state">${art('waiting', 'sm')}<p class="joined-name">${esc(S.me.name)}님, 참가 완료!</p>
       <p class="lead">모집 마감 시각이 지나면 <b>자동으로</b> 내가 몰래 챙겨 줄 친구가 정해져요. 그때 다시 들어와 확인하세요.</p>
-      <div class="textlinks"><button class="linkbtn" data-act="rename">${ico('pen')}이름 바꾸기</button><span class="dot"></span><button class="linkbtn danger" data-act="leave">참가 취소</button></div>
-      <p class="muted small" style="margin-top:14px">카톡 안 브라우저와 크롬처럼 다른 곳에서 열면 내 정보가 안 보여요. 그때는 <button class="linkbtn" data-act="showCode" style="padding:0;font-size:inherit">내 비밀 코드</button>로 불러오세요.</p></section>`;
+      <p class="muted small" style="margin-top:12px">다른 폰이나 브라우저에서는 같은 대화명과 비밀번호로 로그인하세요.</p>
+      <div class="textlinks"><button class="linkbtn danger" data-act="leave">참가 취소</button></div></section>`;
   }
   html += `<section class="sec"><h2 class="sec-title">친구 초대</h2>
-    <p class="muted" style="font-size:14.5px">링크를 카톡방에 올려 주세요. 링크를 누른 사람이 카톡 대화명을 입력하면 참가돼요.</p>
+    <p class="muted" style="font-size:14.5px">링크를 카톡방에 올려 주세요. 링크를 누른 사람이 「처음 참가」에서 카톡 대화명과 비밀번호를 정하면 참가돼요.</p>
     <div class="btn-pair" style="margin-top:14px"><button class="btn" data-act="copyInvite">${ico('copy')}초대 메시지 복사</button><button class="btn line" data-act="copyLink">${ico('link')}링크만 복사</button></div></section>`;
   html += membersCard();
   return html;
@@ -553,13 +441,12 @@ async function showMembers(btn) {
 function renderMatching() {
   return `<section class="sec state">${art('waiting', 'sm')}<h2>마니또를 정하는 중이에요</h2>
     <p class="lead">${S.me ? '모집이 마감되었어요. 잠시만 기다리면 자동으로 매칭돼요.' : '모집이 마감되어 새로 참가할 수 없어요.'}</p></section>
-    ${S.me ? '' : `<section class="sec">${loginForm('참가했던 내 비밀 코드')}</section>`}`;
+    ${S.me ? '' : `<section class="sec"><p class="muted small center">다른 대화명으로 참가했다면 로그아웃한 뒤 그 대화명으로 로그인하세요.</p><div class="textlinks"><button class="linkbtn" data-act="logout">로그아웃</button></div></section>`}`;
 }
 function renderFailed() {
   const ended = Date.now() >= ms(S.room.endAt);
   return `<section class="sec state">${art('mask', 'sm')}<h2>마니또가 진행되지 않았어요</h2>
-    <p class="lead">${ended && !S.room.matched ? '모집 후 마감 시각까지 매칭이 이루어지지 않았어요.' : '모집 마감까지 참가자가 3명보다 적었어요.'}<br>새 방을 만들어 다시 시작해 보세요.</p>
-    <a class="btn" href="#/new" style="margin-top:18px">새 방 만들기</a></section>`;
+    <p class="lead">${ended && !S.room.matched ? '모집 후 마감 시각까지 매칭이 이루어지지 않았어요.' : '모집 마감까지 참가자가 3명보다 적었어요.'}<br>방을 연 선생님께 말씀해 주세요.</p></section>`;
 }
 function scheduleMatching() {
   if (!S.me || S.matchTimer || S.room.matched) return;
@@ -599,8 +486,8 @@ async function tryMatching(attempt) {
 
 /* 참가하지 않은 사람 */
 function renderOutsider() {
-  return `<section class="sec state">${art('mask', 'sm')}<h2>이미 시작된 마니또예요</h2><p class="lead">모집이 마감되어 새로 참가할 수 없어요. 다른 기기나 브라우저에서 참가했다면 내 비밀 코드를 넣어 주세요.</p></section>
-    <section class="sec">${loginForm('참가했던 내 비밀 코드')}</section>`;
+  return `<section class="sec state">${art('mask', 'sm')}<h2>이미 시작된 마니또예요</h2><p class="lead">모집이 마감되어 새로 참가할 수 없어요. 다른 대화명으로 참가했다면 로그아웃한 뒤 그 대화명으로 로그인하세요.</p>
+      <div class="textlinks"><button class="linkbtn" data-act="logout">로그아웃</button></div></section>`;
 }
 
 /* 진행 단계(참가자) */
@@ -971,31 +858,18 @@ function bindRoom() {
   $app.querySelector('[data-act=copyLink]')?.addEventListener('click', () => copyText(shareLink(), '링크를 복사했어요'));
   $app.querySelector('[data-act=copyInvite]')?.addEventListener('click', () => {
     const r = S.room;
-    copyText(`🎁 [${r.title}] 마니또에 초대합니다!\n아래 링크를 눌러 카톡 대화명으로 참가해 주세요 💌\n⏰ 참가 마감: ${fmtDate(toDate(r.matchAt))}\n🏁 마니또 마감: ${fmtDate(toDate(r.endAt))}${r.budget ? `\n💰 선물 예산: ${r.budget}` : ''}\n👉 ${shareLink()}`, '초대 메시지를 복사했어요. 카톡방에 붙여 넣으세요!');
+    copyText(`🎁 [${r.title}] 마니또에 초대합니다!\n아래 링크를 눌러 「처음 참가」에서 카톡 대화명과 비밀번호를 정해 주세요 💌\n(다른 폰에서도 같은 대화명과 비밀번호로 들어올 수 있어요)\n⏰ 참가 마감: ${fmtDate(toDate(r.matchAt))}\n🏁 마니또 마감: ${fmtDate(toDate(r.endAt))}${r.budget ? `\n💰 선물 예산: ${r.budget}` : ''}\n👉 ${shareLink()}`, '초대 메시지를 복사했어요. 카톡방에 붙여 넣으세요!');
   });
   $app.querySelector('[data-act=showMembers]')?.addEventListener('click', (e) => busy(e.currentTarget, () => showMembers()));
-  $app.querySelector('[data-act=showCode]')?.addEventListener('click', () => showCodeModal());
-  const jf = document.getElementById('joinForm');
-  jf?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    busy(jf.querySelector('button'), async () => {
-      const name = jf.name.value.trim();
-      if (!name) throw new Error('카톡 대화명을 입력해 주세요.');
-      if (looksLikeCode(name)) throw new Error('비밀 코드가 아니라 카톡 대화명을 적어 주세요.');
-      await assertNameFree(name);
-      await fb.setDoc(roomRef('members', S.user.uid), { name, joinedAt: fb.serverTimestamp() });
-      toast('참가 완료! 모집 마감 후 매칭돼요.');
-    });
-  });
-  $app.querySelector('[data-act=rename]')?.addEventListener('click', (e) => {
-    const name = prompt('새 카톡 대화명 (20자 이내)', S.me?.name || '')?.trim().slice(0, 20); if (!name || name === S.me?.name) return;
-    busy(e.currentTarget, async () => {
-      if (looksLikeCode(name)) throw new Error('비밀 코드가 아니라 카톡 대화명을 적어 주세요.');
-      await assertNameFree(name);
-      await fb.setDoc(roomRef('members', S.user.uid), { name, joinedAt: S.me.joinedAt });
-      S.me.name = name; renderRoom(); toast('이름을 바꿨어요');
-    });
-  });
+  $app.querySelector('[data-act=rejoin]')?.addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const name = getStoredName(); if (!name) throw new Error('로그아웃한 뒤 다시 로그인해 주세요.');
+    await assertNameFree(name);
+    await fb.setDoc(roomRef('members', S.user.uid), { name, joinedAt: fb.serverTimestamp() });
+    toast('참가 완료! 모집 마감 후 매칭돼요.');
+  }));
+  $app.querySelectorAll('[data-act=logout]').forEach(b => b.addEventListener('click', async () => {
+    await fb.signOut(auth); toast('로그아웃했어요'); route();
+  }));
   $app.querySelector('[data-act=leave]')?.addEventListener('click', (e) => {
     if (!confirm('참가를 취소할까요?')) return;
     busy(e.currentTarget, () => fb.deleteDoc(roomRef('members', S.user.uid)));
@@ -1005,11 +879,10 @@ function bindRoom() {
     $app.querySelectorAll('[data-tab]').forEach(t => t.classList.toggle('on', t === b));
     renderTabBody();
   }));
-  bindLogin($app);
 }
 async function assertNameFree(name) {
   const snap = await fb.getDocs(fb.query(roomCol('members'), fb.where('name', '==', name), fb.limit(2)));
-  if (snap.docs.some(d => d.id !== S.user.uid)) throw new Error('이미 같은 이름이 있어요. 구분되게 바꿔 주세요. (예: 이름 + 학번)');
+  if (snap.docs.some(d => d.id !== S.user.uid)) throw new Error('이미 같은 이름이 있어요. 구분되게 적어 주세요. (예: 김선생2)');
 }
 function bindTab(el) {
   el.querySelectorAll('[data-compose]').forEach(b => b.addEventListener('click', () => composer(b.dataset.compose, b.dataset.chat)));
@@ -1066,6 +939,11 @@ if (!configured) {
     fb.connectFirestoreEmulator(db, '127.0.0.1', 8080);
   }
   fb.onAuthStateChanged(auth, (user) => {
+    if (user && String(user.email || '').endsWith(`@${CODE_DOMAIN}`)) {
+      try { localStorage.removeItem('manito.code'); } catch { /* 무시 */ }
+      fb.signOut(auth);
+      return;
+    }
     const changed = (S.user?.uid || null) !== (user?.uid || null);
     S.user = user;
     if (!S.authReady) { S.authReady = true; route(); return; }

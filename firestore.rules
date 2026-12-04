@@ -2,6 +2,8 @@ rules_version = '2';
 
 // 우리끼리 마니또 — Firestore 보안 규칙
 // - 방장 권한이 없습니다. 방의 일정(모집 마감·맞히기 시작·마니또 마감)은 만들 때 정해지고 바꿀 수 없습니다.
+// - 방은 「국어농장 강사 소통방」 하나만 운영합니다. 새 방은 만들 수 없습니다.
+// - 로그인은 카톡 대화명 + 비밀번호(대화명 하나에 계정 하나)입니다.
 // - 모집 마감 시각이 지나면 참가자 중 누구의 기기에서든 자동으로 매칭이 1번만 기록됩니다.
 // - 매칭 정보(누가 누구의 마니또인지)는 본인만 읽을 수 있고, 마니또 마감 후에만 참가자 전체에 공개됩니다.
 // - 편지·기프티콘에는 보낸 사람의 계정 정보가 저장되지 않습니다(역할 'manito' / 'friend'만 저장).
@@ -35,18 +37,8 @@ service cloud.firestore {
 
       allow get: if signedIn();
       allow list: if false;
-      allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['title', 'notice', 'budget', 'creatorUid', 'matched', 'matchAt', 'guessFrom', 'endAt', 'createdAt'])
-        && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 40
-        && request.resource.data.notice is string && request.resource.data.notice.size() <= 300
-        && request.resource.data.budget is string && request.resource.data.budget.size() <= 30
-        && request.resource.data.creatorUid == me()
-        && request.resource.data.matched == false
-        && request.resource.data.matchAt is timestamp && request.resource.data.guessFrom is timestamp && request.resource.data.endAt is timestamp
-        && request.resource.data.matchAt > request.time
-        && request.resource.data.matchAt <= request.resource.data.guessFrom
-        && request.resource.data.guessFrom <= request.resource.data.endAt
-        && request.resource.data.createdAt == request.time;
+      // 방은 이미 만든 하나만 운영한다(12/5) — 새 방은 만들 수 없다
+      allow create: if false;
       // 수정은 "매칭 완료 표시" 한 가지뿐: 참가자가 모집 마감 이후에 matched를 false → true로
       allow update: if isMember()
         && resource.data.matched == false
