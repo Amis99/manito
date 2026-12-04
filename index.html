@@ -5,19 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>우리끼리 마니또</title>
   <meta name="description" content="카톡 대화명으로 참가하고, 익명으로 편지와 기프티콘을 주고받는 마니또">
-  <meta property="og:title" content="🎁 우리끼리 마니또">
+  <meta property="og:title" content="우리끼리 마니또">
   <meta property="og:description" content="링크를 눌러 카톡 대화명으로 참가하세요!">
-  <meta name="theme-color" content="#ff7a8a">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎁</text></svg>">
+  <meta property="og:image" content="https://amis99.github.io/manito/img/og.jpg">
+  <meta name="theme-color" content="#faf6f1">
+  <link rel="icon" href="img/icon.png">
+  <link rel="apple-touch-icon" href="img/icon.png">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&family=Gaegu:wght@400;700&family=Nanum+Pen+Script&family=Hi+Melody&family=Gamja+Flower&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Gowun+Dodum&family=Gaegu:wght@400;700&family=Nanum+Pen+Script&family=Hi+Melody&family=Gamja+Flower&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="#/">🎁 우리끼리 마니또</a>
-    <button class="chip" id="codeBtn" hidden>🔑 내 코드</button>
+    <a class="brand" href="#/">
+      <svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5V20h14v-7.5M12 8.5V20"/><path d="M12 8.5c-1.4-3-5-3.6-5-1.2 0 1.2 2.5 1.2 5 1.2zm0 0c1.4-3 5-3.6 5-1.2 0 1.2-2.5 1.2-5 1.2z"/></svg>
+      우리끼리 마니또
+    </a>
+    <button class="topbtn" id="codeBtn" hidden>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16.5 6.5l3 3M14 9l2 2"/></svg>
+      내 코드
+    </button>
   </header>
   <main id="app"><div class="loading">불러오는 중…</div></main>
   <div id="modal" class="modal" hidden></div>

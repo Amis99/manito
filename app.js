@@ -68,6 +68,30 @@ function avatar(name, uid) {
   const ch = [...(name || '?')][0];
   return `<span class="avatar" style="background:${AVATAR_COLORS[h % AVATAR_COLORS.length]}">${esc(ch)}</span>`;
 }
+const ICONS = {
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  gift: '<rect x="3.5" y="8.5" width="17" height="4" rx="1"/><path d="M5 12.5V20h14v-7.5M12 8.5V20"/><path d="M12 8.5c-1.4-3-5-3.6-5-1.2 0 1.2 2.5 1.2 5 1.2zm0 0c1.4-3 5-3.6 5-1.2 0 1.2-2.5 1.2-5 1.2z"/>',
+  camera: '<path d="M4 8.5h3l2-3h6l2 3h3V19H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  users: '<circle cx="9" cy="9" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><path d="M15.5 6.2a3 3 0 0 1 0 5.6M17.5 14.6c1.6.6 2.7 2 3 4.4"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/>',
+  send: '<path d="M4.5 12 20 4.5l-5 15.5-3.2-6.4z"/><path d="M11.8 13.6 20 4.5"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+};
+const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+// 그림(코덱스가 그린 일러스트) — 불러오지 못하면 자리만 비운다
+const art = (n, cls = '') => `<img class="art ${cls}" src="img/${n}.webp" alt="" width="240" height="240" onerror="this.remove()">`;
+const fmtDay = (d) => d ? d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' }) : '';
+const fmtTime = (d) => d ? d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) : '';
+function remainHTML(ms) {
+  if (ms <= 0) return '0<em>분</em>';
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+  return [d && `${d}<em>일</em>`, h && `${h}<em>시간</em>`, `${mm}<em>분</em>`].filter(Boolean).join('');
+}
+// 비밀 코드(ABCD-2345)를 대화명 칸에 잘못 붙여 넣는 경우를 막는다
+const looksLikeCode = (s) => /^[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(s.replace(/\s/g, ''));
 function toast(msg, ms = 2400) {
   $toast.textContent = msg; $toast.hidden = false;
   clearTimeout(toast.t); toast.t = setTimeout(() => { $toast.hidden = true; }, ms);
@@ -88,10 +112,11 @@ function errMsg(e) {
   return e?.message || '문제가 생겼어요. 다시 시도해 주세요.';
 }
 async function busy(btn, fn) {
-  if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = '잠시만요…'; }
+  const label = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.textContent = '잠시만요…'; }
   try { return await fn(); }
   catch (e) { console.error(e); toast(errMsg(e), 3500); }
-  finally { if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label; delete btn.dataset.label; } }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = label; } }
 }
 
 /* ───────────── 모달 ───────────── */
@@ -106,27 +131,27 @@ function openModal(title, html, onMount) {
 function closeModal() { $modal.hidden = true; $modal.innerHTML = ''; document.body.style.overflow = ''; }
 $modal.addEventListener('click', (e) => { if (e.target === $modal || e.target.closest('[data-close]')) closeModal(); });
 
-/* ───────────── 계정(입장 코드) ───────────── */
-function showCodeModal(first = false) {
+/* ───────────── 계정(내 비밀 코드) ─────────────
+   방에 들어오는 코드가 아니라 «이 사람»을 다른 기기·브라우저에서 다시 불러오는 비밀 코드다.
+   처음 만들 때 창을 저절로 띄우면 방 코드로 알고 단톡방에 올리거나 대화명 칸에 붙여 넣는 일이 생겨(12/5) 띄우지 않는다. */
+function showCodeModal() {
   const code = getStoredCode();
-  openModal('🔑 나의 입장 코드', `
-    ${first ? '<p><b>처음 오셨네요!</b> 입장 코드를 만들었어요.</p>' : ''}
-    ${code ? `<div class="codebox">${esc(code)}</div>
-      <p>다른 휴대폰이나 브라우저(카톡 ↔ 크롬 등)에서 들어올 때 이 코드로 <b>내 마니또 정보</b>를 다시 불러와요.
-      <b>꼭 캡처하거나 메모</b>해 두세요. 다른 사람에게 알려주면 안 돼요!</p>
-      <div class="row"><button class="btn" data-copy-code>코드 복사</button><button class="btn line" data-close>확인했어요</button></div>`
+  openModal('내 비밀 코드', `
+    ${code ? `<p class="muted">카톡 안 브라우저와 크롬처럼 <b>다른 곳에서 열면</b> 내 참가 정보가 보이지 않아요. 그럴 때 이 코드를 넣으면 다시 불러와요.</p>
+      <div class="codebox">${esc(code)}</div>
+      <p class="warn">방에 들어오는 코드가 아니에요. 단톡방에 올리거나 다른 사람에게 알려 주면, 그 사람이 나로 들어와 내 참가 정보를 바꿀 수 있어요.</p>
+      <p class="muted small">캡처해 두거나 나만 보는 메모에 적어 두세요. 대화명 칸에 적는 것도 아니에요.</p>
+      <button class="btn block" data-close style="margin-top:16px">확인했어요</button>`
     : '<p>이 기기에는 코드가 저장되어 있지 않아요.</p>'}
-    <div class="hr"></div>
-    <button class="btn line block" data-logout>다른 코드로 들어가기(로그아웃)</button>`, (el) => {
-    el.querySelector('[data-copy-code]')?.addEventListener('click', () => copyText(code, '코드를 복사했어요'));
+    <div class="textlinks"><button class="linkbtn" data-logout>이 기기에서 로그아웃</button></div>`, (el) => {
     el.querySelector('[data-logout]').addEventListener('click', async () => {
-      if (!confirm('이 기기에서 로그아웃할까요? 코드를 메모해 두었는지 확인하세요.')) return;
+      if (!confirm('이 기기에서 로그아웃할까요? 비밀 코드를 메모해 두었는지 확인하세요.')) return;
       await fb.signOut(auth); try { localStorage.removeItem('manito.code'); } catch { /* 무시 */ }
       closeModal(); toast('로그아웃했어요'); route();
     });
   });
 }
-$codeBtn.addEventListener('click', () => showCodeModal(false));
+$codeBtn.addEventListener('click', () => showCodeModal());
 
 async function ensureAccount() {
   if (auth.currentUser) return auth.currentUser;
@@ -138,39 +163,64 @@ async function ensureAccount() {
         const cred = await fb.createUserWithEmailAndPassword(auth, codeEmail(code), code);
         setStoredCode(code);
         S.user = cred.user;
-        S.showCodeAfter = true;
         return cred.user;
       } catch (e) {
         if (e.code !== 'auth/email-already-in-use') throw e;
       }
     }
-    throw new Error('코드를 만들지 못했어요. 다시 시도해 주세요.');
+    throw new Error('계정을 만들지 못했어요. 다시 시도해 주세요.');
   } finally { quietAuth = false; }
 }
-async function loginWithCode(raw) {
+// verify(user) 가 false 를 돌려주면(본인이 아니라고 하면) 들어가지 않고 원래 계정으로 되돌린다
+async function loginWithCode(raw, verify) {
   const code = normalizeCode(raw);
-  if (!code) throw new Error('코드는 영문·숫자 8자리예요. (예: ABCD-2345)');
+  if (!code) throw new Error('비밀 코드는 영문·숫자 8자리예요. (예: ABCD-2345)');
+  const prev = getStoredCode();
   quietAuth = true;
   try {
-    const cred = await fb.signInWithEmailAndPassword(auth, codeEmail(code), code);
-    setStoredCode(code); S.user = cred.user; return cred.user;
-  } catch (e) {
-    if (['auth/invalid-credential', 'auth/user-not-found', 'auth/wrong-password', 'auth/invalid-email'].includes(e.code)) {
-      throw new Error('코드를 찾을 수 없어요. 다시 확인해 주세요.');
+    let cred;
+    try { cred = await fb.signInWithEmailAndPassword(auth, codeEmail(code), code); }
+    catch (e) {
+      if (['auth/invalid-credential', 'auth/user-not-found', 'auth/wrong-password', 'auth/invalid-email'].includes(e.code)) {
+        throw new Error('코드를 찾을 수 없어요. 다시 확인해 주세요.');
+      }
+      throw e;
     }
-    throw e;
+    S.user = cred.user;
+    if (verify && !(await verify(cred.user))) {
+      await fb.signOut(auth); S.user = null;
+      if (prev && prev !== code) {
+        try { S.user = (await fb.signInWithEmailAndPassword(auth, codeEmail(prev), prev)).user; } catch { /* 되돌리지 못하면 로그아웃 상태로 둔다 */ }
+      }
+      if (!S.user) { try { localStorage.removeItem('manito.code'); } catch { /* 무시 */ } }
+      return null;
+    }
+    setStoredCode(code);
+    return cred.user;
   } finally { quietAuth = false; }
 }
-function loginForm(title = '내 코드로 들어가기') {
-  return `<form class="stack" data-login>
-    <label class="field"><span>${title}</span>
-      <input type="text" name="code" placeholder="ABCD-2345" autocomplete="off" autocapitalize="characters" maxlength="12" required></label>
-    <button class="btn dark block">코드로 들어가기</button></form>`;
+function loginForm(title = '내 비밀 코드') {
+  return `<form data-login>
+    <label class="field" style="margin:0"><span>${title}</span>
+      <div class="inline"><input type="text" name="code" placeholder="ABCD-2345" autocomplete="off" autocapitalize="characters" maxlength="12" required>
+      <button class="btn">불러오기</button></div></label></form>`;
 }
+// 방 안에서 코드로 들어올 때, 그 코드가 이미 참가한 사람의 것이면 본인인지 먼저 묻는다
 function bindLogin(root) {
   root.querySelectorAll('form[data-login]').forEach(f => f.addEventListener('submit', (e) => {
     e.preventDefault();
-    busy(f.querySelector('button'), async () => { await loginWithCode(f.code.value); toast('다시 오셨네요!'); closeModal(); route(); });
+    busy(f.querySelector('button'), async () => {
+      const roomId = S.roomId;
+      const user = await loginWithCode(f.code.value, async (u) => {
+        if (!roomId) return true;
+        let name = null;
+        try { const m = await fb.getDoc(fb.doc(db, 'rooms', roomId, 'members', u.uid)); name = m.exists() ? m.data().name : null; } catch { /* 확인하지 못하면 묻지 않는다 */ }
+        if (!name) return true;
+        return confirm(`이 비밀 코드는 「${name}」님의 코드예요.\n${name}님 본인이 맞나요?\n\n본인이 아니면 '취소'를 누르세요. 다른 사람의 코드로 들어가면 그 사람의 참가 정보가 바뀔 수 있어요.`);
+      });
+      if (!user) { toast('들어가지 않았어요'); route(); return; }
+      toast('다시 오셨네요!'); closeModal(); route();
+    });
   }));
 }
 async function rememberRoom(roomId) {
@@ -194,7 +244,6 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [page, id] = h.split('/');
   window.scrollTo(0, 0);
-  if (S.showCodeAfter) { S.showCodeAfter = false; setTimeout(() => showCodeModal(true), 400); }
   if (page === 'new') return renderCreate();
   if (page === 'r' && id) return openRoom(id);
   return renderHome();
@@ -204,15 +253,15 @@ window.addEventListener('hashchange', route);
 /* ───────────── 홈 ───────────── */
 async function renderHome() {
   $app.innerHTML = `
-    <section class="card hero">
-      <div class="big">🎁</div>
-      <h1>우리끼리 마니또</h1>
-      <p class="muted">카톡 대화명으로 참가하고, 몰래 편지와 기프티콘을 보내요.<br>마감날에는 나의 마니또가 누구였는지 맞혀 보세요!</p>
-      <a class="btn block" href="#/new" style="margin-top:14px">새 마니또 방 만들기</a>
+    <section class="sec hero">
+      ${art('hero', 'lg')}
+      <h1 class="display">우리끼리 마니또</h1>
+      <p class="lead">카톡 대화명으로 참가하고, 몰래 편지와 기프티콘을 보내요.<br>마감날에는 나의 마니또가 누구였는지 맞혀 보세요.</p>
+      <a class="btn block" href="#/new">새 마니또 방 만들기${ico('arrow')}</a>
     </section>
-    <section class="card" id="myRooms"></section>
-    <section class="card">
-      <h3>이렇게 진행돼요</h3>
+    <section class="sec" id="myRooms"></section>
+    <section class="sec">
+      <h2 class="sec-title">이렇게 진행돼요</h2>
       <ol class="steps">
         <li>누구든 방을 만들어 <b>참가 링크</b>를 카톡방에 공유해요. (방장 없이 진행돼요)</li>
         <li>링크를 누른 친구들이 <b>카톡 대화명</b>을 입력해 참가해요. 100명이 넘어도 괜찮아요.</li>
@@ -223,12 +272,12 @@ async function renderHome() {
     </section>`;
   const box = document.getElementById('myRooms');
   if (!S.user) {
-    box.innerHTML = `<h3>이미 참가한 적이 있나요?</h3>
-      <p class="muted small">다른 기기에서 참가했다면 입장 코드로 내 방을 불러올 수 있어요. 처음이라면 받은 링크로 들어가면 돼요.</p>${loginForm()}`;
+    box.innerHTML = `<h2 class="sec-title">이미 참가한 적이 있나요?</h2>
+      <p class="muted small">다른 기기나 브라우저에서 참가했다면 내 비밀 코드로 내 방을 불러올 수 있어요. 처음이라면 받은 링크로 들어가면 돼요.</p>${loginForm('내 비밀 코드')}`;
     bindLogin(box);
     return;
   }
-  box.innerHTML = `<h3>내 마니또 방</h3><div class="list-rooms" id="roomList"><p class="muted">불러오는 중…</p></div>`;
+  box.innerHTML = `<h2 class="sec-title">내 마니또 방</h2><div class="list-rooms" id="roomList"><p class="muted">불러오는 중…</p></div>`;
   try {
     const snap = await fb.getDoc(fb.doc(db, 'users', S.user.uid));
     const ids = snap.exists() ? snap.data().rooms || [] : [];
@@ -239,9 +288,9 @@ async function renderHome() {
     if (!list) return;
     list.innerHTML = rooms.length ? rooms.map(r => {
       const now = Date.now(), end = toDate(r.endAt), mAt = toDate(r.matchAt);
-      const status = now >= end ? (r.matched ? '<span class="pill green">결과 공개</span>' : '<span class="pill">종료</span>')
+      const status = now >= end ? (r.matched ? '<span class="pill green">결과 공개</span>' : '<span class="pill gray">종료</span>')
         : r.matched ? '<span class="pill">진행 중</span>' : now < mAt ? '<span class="pill gold">모집 중</span>' : '<span class="pill gold">매칭 대기</span>';
-      return `<a href="#/r/${esc(r.id)}"><span>${esc(r.title)}<br><small class="muted">마감 ${esc(fmtShort(end))}</small></span>${status}</a>`;
+      return `<a href="#/r/${esc(r.id)}"><span class="t">${esc(r.title)}<small class="muted">마감 ${esc(fmtShort(end))}</small></span>${status}</a>`;
     }).join('') : '<p class="muted">아직 참가한 방이 없어요. 받은 링크로 들어가거나 새 방을 만들어 보세요.</p>';
   } catch (e) { console.error(e); }
 }
@@ -252,22 +301,26 @@ function renderCreate() {
   const end = new Date(matchAt); end.setDate(end.getDate() + 7); end.setHours(18, 0, 0, 0);
   const guess = new Date(end); guess.setHours(0, 0, 0, 0);
   $app.innerHTML = `
-    <section class="card">
-      <h1>🎄 새 마니또 방</h1>
-      <p class="muted small">방장 없이 정해진 일정대로 저절로 진행돼요. <b>만든 뒤에는 일정을 바꿀 수 없으니</b> 신중히 정해 주세요.</p>
-      <form id="createForm" class="stack" style="margin-top:12px">
+    <section class="sec" style="padding-top:20px">
+      <h1 class="display">새 마니또 방</h1>
+      <p class="lead" style="font-size:14.5px">방장 없이 정해진 일정대로 저절로 진행돼요. <b>만든 뒤에는 일정을 바꿀 수 없으니</b> 신중히 정해 주세요.</p>
+      <form id="createForm" style="margin-top:22px">
         <label class="field"><span>방 이름</span><input type="text" name="title" maxlength="40" placeholder="예) 3학년 연말 마니또" required></label>
+        <div class="form-group"><p class="sec-title">일정</p>
         <label class="field"><span>① 참가 모집 마감 (자동 매칭)</span><input type="datetime-local" name="matchAt" value="${toLocalInput(matchAt)}" required>
           <small>이 시각까지 링크로 참가할 수 있어요. 시각이 지나면 자동으로 마니또가 정해져요. (3명 이상, 최대 ${MAX_MEMBERS}명)</small></label>
         <label class="field"><span>② 마니또 맞히기 시작</span><input type="datetime-local" name="guessFrom" value="${toLocalInput(guess)}" required>
           <small>이때부터 마니또 마감 전까지 “나의 마니또”가 누구인지 맞힐 수 있어요. 기본값은 마감날 0시예요.</small></label>
         <label class="field"><span>③ 마니또 마감 · 결과 공개</span><input type="datetime-local" name="endAt" value="${toLocalInput(end)}" required>
           <small>이 시각까지 편지·기프티콘을 주고받고, 시각이 지나면 전체 결과표가 공개돼요.</small></label>
-        <label class="field"><span>선물 예산 (선택)</span><input type="text" name="budget" maxlength="30" placeholder="예) 5,000원 이내"></label>
-        <label class="field"><span>공지 (선택)</span><textarea name="notice" maxlength="300" rows="3" placeholder="예) 하루에 한 번 이상 편지 보내기!"></textarea></label>
+        </div>
+        <div class="form-group"><p class="sec-title">선택 사항</p>
+        <label class="field"><span>선물 예산</span><input type="text" name="budget" maxlength="30" placeholder="예) 5,000원 이내"></label>
+        <label class="field"><span>공지</span><textarea name="notice" maxlength="300" rows="3" placeholder="예) 하루에 한 번 이상 편지 보내기!"></textarea></label>
         <label class="field"><span>내 카톡 대화명</span><input type="text" name="myName" maxlength="20" placeholder="나도 참가하려면 입력">
           <small>비워 두면 방만 만들고 참가하지 않아요. 나중에 링크로 참가해도 돼요.</small></label>
-        <button class="btn block">방 만들기</button>
+        </div>
+        <button class="btn block" style="margin-top:8px">방 만들기</button>
       </form>
     </section>`;
   const f = document.getElementById('createForm');
@@ -285,6 +338,7 @@ function renderCreate() {
       if (!guessFrom || guessFrom < matchAt) throw new Error('맞히기 시작은 모집 마감과 같거나 뒤여야 해요.');
       if (!endAt || endAt < guessFrom) throw new Error('마니또 마감은 맞히기 시작과 같거나 뒤여야 해요.');
       const myName = f.myName.value.trim();
+      if (myName && looksLikeCode(myName)) throw new Error('비밀 코드가 아니라 카톡 대화명을 적어 주세요.');
       await ensureAccount();
       const ref = fb.doc(fb.collection(db, 'rooms'));
       await fb.setDoc(ref, {
@@ -324,16 +378,16 @@ function openRoom(id) {
   $app.innerHTML = '<div class="loading">방 정보를 불러오는 중…</div>';
   if (!S.user) {
     $app.innerHTML = `
-      <section class="card hero"><div class="big">💌</div><h1>마니또 초대장이 도착했어요</h1>
-        <p class="muted">참가하면 이 기기에 나만의 <b>입장 코드</b>가 만들어져요.</p>
-        <button class="btn block" id="startBtn" style="margin-top:12px">참가하러 가기</button></section>
-      <section class="card"><h3>이미 참가했나요?</h3><p class="muted small">다른 기기에서 참가했다면 입장 코드를 입력하세요.</p>${loginForm()}</section>`;
+      <section class="sec hero">${art('hero', 'lg')}<h1 class="display">마니또 초대장이<br>도착했어요</h1>
+        <p class="lead">아래 단추를 누르고 <b>카톡 대화명</b>을 적으면 참가 완료예요.</p>
+        <button class="btn block" id="startBtn">참가하러 가기${ico('arrow')}</button></section>
+      <section class="sec"><details class="recover"><summary>다른 기기·브라우저에서 이미 참가했나요?</summary><p class="muted small">그때 만든 <b>내 비밀 코드</b>를 넣으면 내 참가 정보를 불러와요. 처음 참가한다면 위의 단추를 누르세요.</p>${loginForm('내 비밀 코드')}</details></section>`;
     bindLogin($app);
     document.getElementById('startBtn').addEventListener('click', (e) => busy(e.currentTarget, async () => { await ensureAccount(); route(); }));
     return;
   }
   S.unsub.push(fb.onSnapshot(roomRef(), (snap) => {
-    if (!snap.exists()) { $app.innerHTML = `<section class="card center"><h2>방을 찾을 수 없어요 😢</h2><p class="muted">링크가 맞는지 확인해 주세요.</p><a class="btn" href="#/">처음으로</a></section>`; return; }
+    if (!snap.exists()) { $app.innerHTML = `<section class="sec state">${art('mask', 'sm')}<h2>방을 찾을 수 없어요</h2><p class="lead">링크가 맞는지 확인해 주세요.</p><a class="btn" href="#/" style="margin-top:18px">처음으로</a></section>`; return; }
     const first = !S.room;
     S.room = snap.data();
     if (first) {
@@ -346,7 +400,7 @@ function openRoom(id) {
       refreshCount();
     }
     renderRoom();
-  }, (e) => { console.error(e); $app.innerHTML = `<section class="card center"><h2>방을 열 수 없어요</h2><p class="muted">${esc(errMsg(e))}</p></section>`; }));
+  }, (e) => { console.error(e); $app.innerHTML = `<section class="sec state"><h2>방을 열 수 없어요</h2><p class="lead">${esc(errMsg(e))}</p></section>`; }));
   S.timer = setInterval(() => {
     const p = getPhase();
     if (p !== S.phase) renderRoom(); else updateCountdown();
@@ -359,7 +413,7 @@ async function refreshCount() {
     const c = await fb.getCountFromServer(roomCol('members'));
     S.count = c.data().count;
   } catch (e) { console.error(e); }
-  const el = document.getElementById('headCount'); if (el && S.count != null) el.textContent = `👥 ${S.count}명`;
+  const el = document.getElementById('headCount'); if (el && S.count != null) el.textContent = `${S.count}명 참가`;
   const jc = document.getElementById('joinCount'); if (jc && S.count != null) jc.textContent = S.count;
   if (S.phase !== getPhase()) renderRoom();
 }
@@ -369,8 +423,13 @@ function startPrivWatch() {
   if (!S.room?.matched || S.privWatching || !S.me) return;
   S.privWatching = true;
   const uid = S.user.uid;
-  S.unsub.push(fb.onSnapshot(roomRef('private', uid), (snap) => {
-    const first = S.priv === undefined; S.priv = snap.exists() ? snap.data() : null;
+  // 매칭을 맡은 기기에는 서버에 저장되기 전의 사본이 먼저 온다. 그때 편지함을 구독하면 서버가 거절하므로 저장이 끝난 뒤에 구독한다.
+  S.unsub.push(fb.onSnapshot(roomRef('private', uid), { includeMetadataChanges: true }, (snap) => {
+    if (snap.metadata.hasPendingWrites) return;
+    const data = snap.exists() ? snap.data() : null;
+    const first = S.priv === undefined;
+    if (!first && JSON.stringify(data) === JSON.stringify(S.priv)) return;
+    S.priv = data;
     if (first && S.priv) { subscribeChat('to', S.priv.giveChat); subscribeChat('from', S.priv.getChat); }
     renderTabBody();
   }, () => { S.priv = null; renderTabBody(); }));
@@ -378,44 +437,55 @@ function startPrivWatch() {
     S.guess = snap.exists() ? snap.data() : null; if (S.tab === 'guess' && S.phase === 'guess') renderTabBody();
   }, () => { S.guess = null; }));
 }
-function subscribeChat(which, chatId) {
+function subscribeChat(which, chatId, tries = 0) {
+  const roomId = S.roomId;
   const q = fb.query(roomCol('chats', chatId, 'messages'), fb.orderBy('createdAt', 'asc'));
   S.unsub.push(fb.onSnapshot(q, (snap) => {
     const list = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
     if (which === 'to') S.toMsgs = list; else S.fromMsgs = list;
     updateBadges();
     if (S.tab === which) renderTabBody();
-  }, (e) => console.error(e)));
+  }, (e) => {
+    // 거절되면 구독이 끊기므로 조금 기다렸다가 다시 구독한다
+    console.error(e);
+    if (tries < 6) setTimeout(() => { if (S.roomId === roomId && S.priv) subscribeChat(which, chatId, tries + 1); }, 1500 * (tries + 1));
+  }));
 }
 
 function roomHeader() {
   const r = S.room, phase = S.phase;
-  const statusPill = { recruit: '<span class="pill gold">참가자 모집 중</span>', matching: '<span class="pill gold">매칭 중</span>', play: '<span class="pill">마니또 진행 중</span>', guess: '<span class="pill navy">맞히기 진행 중</span>', reveal: '<span class="pill green">결과 공개</span>', failed: '<span class="pill">진행되지 않음</span>' }[phase] || '';
+  const statusPill = { recruit: '<span class="pill gold">참가자 모집 중</span>', matching: '<span class="pill gold">매칭 중</span>', play: '<span class="pill">마니또 진행 중</span>', guess: '<span class="pill navy">맞히기 진행 중</span>', reveal: '<span class="pill green">결과 공개</span>', failed: '<span class="pill gray">진행되지 않음</span>' }[phase] || '';
   const cnt = r.matched ? roster().length : S.count;
-  return `<section class="card room-head">
-    <h1>${esc(r.title)}</h1>
-    <div class="meta">${statusPill}${r.budget ? `<span class="pill gold">예산 ${esc(r.budget)}</span>` : ''}<span class="pill navy" id="headCount">👥 ${cnt ?? '-'}명</span></div>
-    <p class="small muted" style="margin-top:8px">모집 마감 ${esc(fmtDate(toDate(r.matchAt)))}<br>맞히기 시작 ${esc(fmtDate(toDate(r.guessFrom)))}<br>마니또 마감 ${esc(fmtDate(toDate(r.endAt)))}</p>
+  const now = Date.now();
+  const steps = [['모집 마감', r.matchAt], ['맞히기 시작', r.guessFrom], ['마감 · 결과 공개', r.endAt]];
+  const nowIdx = steps.findIndex(([, t]) => now < ms(t));
+  return `<section class="sec room-head">
+    <div class="status-line">${statusPill}<span class="sep"></span><span id="headCount">${cnt ?? '-'}명 참가</span>${r.budget ? `<span class="sep"></span><span>예산 ${esc(r.budget)}</span>` : ''}</div>
+    <h1 class="display">${esc(r.title)}</h1>
     <div class="countdown" id="countdown"></div>
-    ${r.notice ? `<div class="notice">📢 ${esc(r.notice)}</div>` : ''}
+    <ol class="timeline">${steps.map(([label, t], i) => `<li class="${i < nowIdx || nowIdx < 0 ? 'done' : i === nowIdx ? 'now' : ''}"><span class="tl-label">${label}</span><span class="tl-date">${esc(fmtDay(toDate(t)))} ${esc(fmtTime(toDate(t)))}</span></li>`).join('')}</ol>
+    ${r.notice ? `<p class="notice">${esc(r.notice)}</p>` : ''}
   </section>`;
 }
 function updateCountdown() {
   const el = document.getElementById('countdown'); if (!el || !S.room) return;
   const now = Date.now(), r = S.room;
-  el.textContent = {
-    recruit: `⏰ 모집 마감까지 ${remain(ms(r.matchAt) - now)}`,
-    matching: '🎲 마니또를 정하는 중…',
-    play: `⏰ 맞히기까지 ${remain(ms(r.guessFrom) - now)} · 마감까지 ${remain(ms(r.endAt) - now)}`,
-    guess: `🔍 지금은 맞히기 시간! 마감까지 ${remain(ms(r.endAt) - now)}`,
-    reveal: '🎉 마니또가 끝났어요!',
+  const big = (label, value, sub = '') => `<div class="cd-label">${label}</div><div class="cd-value">${value}</div>${sub ? `<div class="cd-sub">${sub}</div>` : ''}`;
+  el.innerHTML = {
+    recruit: big('모집 마감까지', remainHTML(ms(r.matchAt) - now)),
+    matching: '<div class="cd-value text">마니또를 정하는 중…</div>',
+    play: big('맞히기 시작까지', remainHTML(ms(r.guessFrom) - now), `마니또 마감까지 ${remain(ms(r.endAt) - now)}`),
+    guess: big('지금은 맞히기 시간 · 마감까지', remainHTML(ms(r.endAt) - now)),
+    reveal: '<div class="cd-value text">마니또가 끝났어요</div>',
     failed: '',
   }[S.phase] ?? '';
 }
 
 function renderRoom() {
   if (!S.room || S.me === undefined) return;
+  const prevPhase = S.phase;
   S.phase = getPhase();
+  if (S.phase === 'reveal' && prevPhase !== 'reveal') S.tab = 'guess';   // 마감 뒤에 열면 결과부터 보인다
   if (S.room.matched && S.count !== roster().length) S.count = roster().length;
   let body = '';
   if (S.phase === 'recruit') body = renderRecruit();
@@ -435,26 +505,27 @@ function renderRecruit() {
   let html = '';
   if (!S.me) {
     const full = S.count != null && S.count >= MAX_MEMBERS;
-    html += full ? `<section class="card center"><h3>정원(${MAX_MEMBERS}명)이 다 찼어요</h3></section>`
-      : `<section class="card"><h2>🙋 참가하기</h2>
-      <form id="joinForm"><label class="field"><span>카톡 대화명</span>
+    html += full ? `<section class="sec state"><h2>정원(${MAX_MEMBERS}명)이 다 찼어요</h2></section>`
+      : `<section class="sec"><h2>참가하기</h2>
+      <form id="joinForm" style="margin-top:14px"><label class="field"><span>카톡 대화명</span>
         <input type="text" name="name" maxlength="20" placeholder="카톡방에서 쓰는 이름 그대로" required>
         <small>다른 친구들이 이 이름을 보고 마니또를 맞혀요. 편지·선물에는 이름이 표시되지 않아요.</small></label>
         <button class="btn block">참가하기</button></form></section>`;
   } else {
-    html += `<section class="card center"><div class="mystery">⏳</div><h2>${esc(S.me.name)}님, 참가 완료!</h2>
-      <p class="muted">모집 마감 시각이 지나면 <b>자동으로</b> 내가 몰래 챙겨 줄 친구가 정해져요.<br>그때 다시 들어와 확인하세요!</p>
-      <div class="row" style="margin-top:10px"><button class="btn line" data-act="rename">이름 바꾸기</button><button class="btn danger" data-act="leave">참가 취소</button></div></section>`;
+    html += `<section class="sec state">${art('waiting', 'sm')}<p class="joined-name">${esc(S.me.name)}님, 참가 완료!</p>
+      <p class="lead">모집 마감 시각이 지나면 <b>자동으로</b> 내가 몰래 챙겨 줄 친구가 정해져요. 그때 다시 들어와 확인하세요.</p>
+      <div class="textlinks"><button class="linkbtn" data-act="rename">${ico('pen')}이름 바꾸기</button><span class="dot"></span><button class="linkbtn danger" data-act="leave">참가 취소</button></div>
+      <p class="muted small" style="margin-top:14px">카톡 안 브라우저와 크롬처럼 다른 곳에서 열면 내 정보가 안 보여요. 그때는 <button class="linkbtn" data-act="showCode" style="padding:0;font-size:inherit">내 비밀 코드</button>로 불러오세요.</p></section>`;
   }
-  html += `<section class="card"><h3>📮 친구 초대하기</h3>
-    <p class="muted small">링크를 카톡방에 올려 주세요. 링크를 누른 사람이 카톡 대화명을 입력하면 참가돼요.</p>
-    <div class="row"><button class="btn ghost" data-act="copyInvite">초대 메시지 복사</button><button class="btn line" data-act="copyLink">링크만 복사</button></div></section>`;
+  html += `<section class="sec"><h2 class="sec-title">친구 초대</h2>
+    <p class="muted" style="font-size:14.5px">링크를 카톡방에 올려 주세요. 링크를 누른 사람이 카톡 대화명을 입력하면 참가돼요.</p>
+    <div class="btn-pair" style="margin-top:14px"><button class="btn" data-act="copyInvite">${ico('copy')}초대 메시지 복사</button><button class="btn line" data-act="copyLink">${ico('link')}링크만 복사</button></div></section>`;
   html += membersCard();
   return html;
 }
 function membersCard() {
-  return `<section class="card"><h3>👥 참가자 <span id="joinCount">${S.room.matched ? roster().length : S.count ?? '-'}</span>명</h3>
-    <div id="memberBox"><button class="btn line block" data-act="showMembers">참가자 명단 보기</button></div></section>`;
+  return `<section class="sec"><div class="sec-head"><h2 class="sec-title">참가자 <span id="joinCount">${S.room.matched ? roster().length : S.count ?? '-'}</span>명</h2></div>
+    <div id="memberBox"><button class="btn line block" data-act="showMembers">${ico('users')}참가자 명단 보기</button></div></section>`;
 }
 async function showMembers(btn) {
   const box = document.getElementById('memberBox'); if (!box) return;
@@ -465,11 +536,12 @@ async function showMembers(btn) {
     list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     S.count = list.length;
     const jc = document.getElementById('joinCount'); if (jc) jc.textContent = S.count;
+    const hc = document.getElementById('headCount'); if (hc) hc.textContent = `${S.count}명 참가`;
   }
   list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  box.innerHTML = `${list.length > 12 ? '<input type="text" data-member-filter placeholder="🔎 이름으로 찾기" style="margin-bottom:10px">' : ''}
-    <div class="members">${list.map(m => `<div class="member ${m.id === S.user.uid ? 'me' : ''}" data-name="${esc(m.name.toLowerCase())}">${avatar(m.name, m.id)}<span class="name">${esc(m.name)}</span></div>`).join('') || '<p class="muted">아직 아무도 없어요. 링크를 공유해 보세요!</p>'}</div>
-    ${S.room.matched ? '' : '<button class="btn line block" data-act="showMembers" style="margin-top:10px">새로고침</button>'}`;
+  box.innerHTML = `${list.length > 12 ? '<input type="text" class="filter" data-member-filter placeholder="이름으로 찾기">' : ''}
+    <div class="members">${list.map(m => `<div class="member ${m.id === S.user.uid ? 'me' : ''}" data-name="${esc(m.name.toLowerCase())}">${avatar(m.name, m.id)}<span class="name">${esc(m.name)}</span></div>`).join('') || '<p class="muted">아직 아무도 없어요. 링크를 공유해 보세요.</p>'}</div>
+    ${S.room.matched ? '' : `<div class="textlinks" style="justify-content:flex-start"><button class="linkbtn" data-act="showMembers">${ico('refresh')}새로고침</button></div>`}`;
   box.querySelector('[data-member-filter]')?.addEventListener('input', (e) => {
     const q = e.target.value.trim().toLowerCase();
     box.querySelectorAll('.member').forEach(m => { m.hidden = q && !m.dataset.name.includes(q); });
@@ -479,15 +551,15 @@ async function showMembers(btn) {
 
 /* 자동 매칭 */
 function renderMatching() {
-  return `<section class="card center"><div class="mystery">🎲</div><h2>마니또를 정하는 중이에요</h2>
-    <p class="muted">${S.me ? '모집이 마감되었어요. 잠시만 기다리면 자동으로 매칭돼요.' : '모집이 마감되어 새로 참가할 수 없어요.'}</p>
-    ${S.me ? '' : `<div class="hr"></div>${loginForm('참가했던 코드로 들어가기')}`}</section>`;
+  return `<section class="sec state">${art('waiting', 'sm')}<h2>마니또를 정하는 중이에요</h2>
+    <p class="lead">${S.me ? '모집이 마감되었어요. 잠시만 기다리면 자동으로 매칭돼요.' : '모집이 마감되어 새로 참가할 수 없어요.'}</p></section>
+    ${S.me ? '' : `<section class="sec">${loginForm('참가했던 내 비밀 코드')}</section>`}`;
 }
 function renderFailed() {
   const ended = Date.now() >= ms(S.room.endAt);
-  return `<section class="card center"><div class="mystery">🥲</div><h2>마니또가 진행되지 않았어요</h2>
-    <p class="muted">${ended && !S.room.matched ? '모집 후 마감 시각까지 매칭이 이루어지지 않았어요.' : '모집 마감까지 참가자가 3명보다 적었어요.'}<br>새 방을 만들어 다시 시작해 보세요.</p>
-    <a class="btn" href="#/new" style="margin-top:10px">새 방 만들기</a></section>`;
+  return `<section class="sec state">${art('mask', 'sm')}<h2>마니또가 진행되지 않았어요</h2>
+    <p class="lead">${ended && !S.room.matched ? '모집 후 마감 시각까지 매칭이 이루어지지 않았어요.' : '모집 마감까지 참가자가 3명보다 적었어요.'}<br>새 방을 만들어 다시 시작해 보세요.</p>
+    <a class="btn" href="#/new" style="margin-top:18px">새 방 만들기</a></section>`;
 }
 function scheduleMatching() {
   if (!S.me || S.matchTimer || S.room.matched) return;
@@ -527,13 +599,13 @@ async function tryMatching(attempt) {
 
 /* 참가하지 않은 사람 */
 function renderOutsider() {
-  return `<section class="card center"><h2>이미 시작된 마니또예요</h2><p class="muted">모집이 마감되어 새로 참가할 수 없어요. 다른 기기에서 참가했다면 입장 코드를 입력하세요.</p>
-    <div class="hr"></div>${loginForm('참가했던 코드로 들어가기')}</section>`;
+  return `<section class="sec state">${art('mask', 'sm')}<h2>이미 시작된 마니또예요</h2><p class="lead">모집이 마감되어 새로 참가할 수 없어요. 다른 기기나 브라우저에서 참가했다면 내 비밀 코드를 넣어 주세요.</p></section>
+    <section class="sec">${loginForm('참가했던 내 비밀 코드')}</section>`;
 }
 
 /* 진행 단계(참가자) */
 function renderPlay() {
-  const tabs = [['to', '💝 내 마니띠'], ['from', '🎭 나의 마니또'], ['guess', S.phase === 'reveal' ? '🏆 결과' : '🔍 맞히기']];
+  const tabs = [['to', '내 마니띠'], ['from', '나의 마니또'], ['guess', S.phase === 'reveal' ? '결과' : '맞히기']];
   return `<nav class="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}<span class="badge" data-badge="${k}" hidden></span></button>`).join('')}</nav>
     <div id="tabBody"></div>`;
 }
@@ -541,34 +613,35 @@ function renderTabBody() {
   const el = document.getElementById('tabBody'); if (!el) return;
   if (S.tab === 'to') el.innerHTML = tabTo();
   else if (S.tab === 'from') el.innerHTML = tabFrom();
-  else el.innerHTML = S.phase === 'reveal' ? '<div id="resultBox"><section class="card"><p class="muted">결과를 불러오는 중…</p></section></div>' : tabGuess();
+  else el.innerHTML = S.phase === 'reveal' ? '<div id="resultBox"><section class="sec"><p class="muted center">결과를 불러오는 중…</p></section></div>' : tabGuess();
   bindTab(el);
   markSeen();
   if (S.tab === 'guess' && S.phase === 'reveal') loadResults();
 }
 const canSend = () => S.phase === 'play' || S.phase === 'guess';
 function tabTo() {
-  if (S.priv === undefined) return '<p class="muted center">불러오는 중…</p>';
-  if (!S.priv) return '<section class="card center"><p>이번 매칭에 포함되지 않았어요.</p></section>';
+  if (S.priv === undefined) return '<p class="muted center" style="padding:40px 0">불러오는 중…</p>';
+  if (!S.priv) return '<section class="sec state"><p class="lead">이번 매칭에 포함되지 않았어요.</p></section>';
   const name = S.priv.targetName;
-  return `<section class="card target-card"><p class="muted">내가 몰래 챙겨 줄 친구(마니띠)는</p>
-      <div class="target-name">${esc(name)}</div><p class="muted small">들키지 않게 조심! 편지에는 내 이름이 표시되지 않아요.</p>
-      ${canSend() ? `<div class="row" style="margin-top:12px"><button class="btn" data-compose="letter" data-chat="to">💌 편지 쓰기</button><button class="btn ghost" data-compose="gift" data-chat="to">🎁 기프티콘 보내기</button></div>` : ''}
+  return `<section class="sec target">${art('letter', 'sm')}<p class="eyebrow">내가 몰래 챙겨 줄 친구, 마니띠</p>
+      <div class="target-name"><span>${esc(name)}</span></div><p class="muted small">들키지 않게 조심하세요. 편지에는 내 이름이 표시되지 않아요.</p>
+      ${canSend() ? `<div class="btn-pair"><button class="btn accent" data-compose="letter" data-chat="to">${ico('pen')}편지 쓰기</button><button class="btn line" data-compose="gift" data-chat="to">${ico('gift')}기프티콘 보내기</button></div>` : ''}
     </section>
-    <section class="card"><h3>${esc(name)}님과 주고받은 마음</h3>${thread(S.toMsgs, 'manito', `나 → ${esc(name)}`, `${esc(name)} → 나`)}</section>`;
+    <section class="sec"><h2 class="sec-title">${esc(name)}님과 주고받은 마음</h2>${thread(S.toMsgs, 'manito', `나 → ${esc(name)}`, `${esc(name)} → 나`)}</section>`;
 }
 function tabFrom() {
-  if (S.priv === undefined) return '<p class="muted center">불러오는 중…</p>';
-  if (!S.priv) return '<section class="card center"><p>이번 매칭에 포함되지 않았어요.</p></section>';
-  return `<section class="card target-card"><div class="mystery">🎭</div><p class="muted">누군가 나를 몰래 챙겨 주고 있어요!</p>
-      <p class="small muted">답장을 보내도 내 마니또만 볼 수 있어요.</p>
-      ${canSend() ? `<div class="row" style="margin-top:12px"><button class="btn" data-compose="letter" data-chat="from">💌 마니또에게 답장</button><button class="btn ghost" data-compose="gift" data-chat="from">🎁 기프티콘 보내기</button></div>` : ''}
+  if (S.priv === undefined) return '<p class="muted center" style="padding:40px 0">불러오는 중…</p>';
+  if (!S.priv) return '<section class="sec state"><p class="lead">이번 매칭에 포함되지 않았어요.</p></section>';
+  return `<section class="sec target">${art('mask', 'sm')}<p class="eyebrow">나의 마니또</p>
+      <div class="target-name" style="font-size:26px">누군가 나를<br>몰래 챙겨 주고 있어요</div>
+      <p class="muted small">답장을 보내도 내 마니또만 볼 수 있어요.</p>
+      ${canSend() ? `<div class="btn-pair"><button class="btn accent" data-compose="letter" data-chat="from">${ico('pen')}답장 쓰기</button><button class="btn line" data-compose="gift" data-chat="from">${ico('gift')}기프티콘 보내기</button></div>` : ''}
     </section>
-    <section class="card"><h3>나의 마니또와 주고받은 마음</h3>${thread(S.fromMsgs, 'friend', '나 → 나의 마니또', '🎭 나의 마니또 → 나')}</section>`;
+    <section class="sec"><h2 class="sec-title">나의 마니또와 주고받은 마음</h2>${thread(S.fromMsgs, 'friend', '나 → 나의 마니또', '나의 마니또 → 나')}</section>`;
 }
 const SAFE_IMG = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 function thread(msgs, myRole, mineLabel, theirsLabel) {
-  if (!msgs.length) return `<div class="empty">아직 주고받은 편지가 없어요.${canSend() ? '<br>먼저 마음을 전해 보세요 💌' : ''}</div>`;
+  if (!msgs.length) return `<div class="empty">아직 주고받은 편지가 없어요.${canSend() ? '<br>먼저 마음을 전해 보세요.' : ''}</div>`;
   const opened = lsGet('manito.opened', []);
   return `<div class="thread">${msgs.map(m => {
     const mine = m.from === myRole;
@@ -578,10 +651,10 @@ function thread(msgs, myRole, mineLabel, theirsLabel) {
       const safe = SAFE_IMG.test(m.image || '');
       const isOpen = mine || opened.includes(m.id);
       return `<div class="msg ${mine ? 'mine' : 'theirs'}"><div class="who">${who}</div>
-        <div class="gift"><div class="ribbon">🎁 기프티콘 선물</div>
-          ${!safe ? '<p class="note">이미지를 표시할 수 없어요.</p>' : isOpen ? `<img src="${m.image}" alt="기프티콘" data-view="${esc(m.id)}">` : `<div class="wrap" data-unwrap="${esc(m.id)}"><span>눌러서 선물 열기 🎀</span></div>`}
+        <div class="gift"><div class="ribbon">${ico('gift')}기프티콘 선물</div>
+          ${!safe ? '<p class="note">이미지를 표시할 수 없어요.</p>' : isOpen ? `<img src="${m.image}" alt="기프티콘" data-view="${esc(m.id)}">` : `<div class="wrap" data-unwrap="${esc(m.id)}"><span>눌러서 선물 열기</span></div>`}
           ${m.text ? `<div class="note">${esc(m.text)}</div>` : ''}
-          ${safe && isOpen ? `<div class="actions"><button class="btn line block" data-view="${esc(m.id)}">크게 보기 · 저장</button></div>` : ''}
+          ${safe && isOpen ? `<div class="actions"><button class="btn line sm block" data-view="${esc(m.id)}">${ico('download')}크게 보기 · 저장</button></div>` : ''}
         </div>${date}</div>`;
     }
     const paper = PAPER_IDS.includes(m.paper) ? m.paper : 'cream', font = FONT_IDS.includes(m.font) ? m.font : 'gaegu';
@@ -593,16 +666,16 @@ const findMsg = (id) => [...S.toMsgs, ...S.fromMsgs].find(m => m.id === id);
 
 function tabGuess() {
   if (S.phase === 'play') {
-    return `<section class="card center"><div class="mystery">🔒</div><h2>아직 맞히기 전이에요</h2>
-      <p class="muted">${esc(fmtDate(toDate(S.room.guessFrom)))}부터 나의 마니또가 누구인지 맞힐 수 있어요.<br>그때까지 편지 말투와 선물을 잘 살펴 두세요!</p></section>`;
+    return `<section class="sec state">${art('mask', 'sm')}<h2>아직 맞히기 전이에요</h2>
+      <p class="lead">${esc(fmtDate(toDate(S.room.guessFrom)))}부터 나의 마니또가 누구인지 맞힐 수 있어요. 그때까지 편지 말투와 선물을 잘 살펴 두세요.</p></section>`;
   }
   const others = roster().filter(m => m.u !== S.user.uid);
   const cur = S.guess?.guessUid;
-  return `<section class="card"><h2>🔍 나의 마니또는 누구일까?</h2>
+  return `<section class="sec"><h2>나의 마니또는 누구일까?</h2>
     <p class="muted small">한 명을 골라 제출하세요. 마감 전까지 몇 번이든 바꿀 수 있고, 내 답은 마감 전까지 나만 볼 수 있어요.</p>
-    ${cur ? `<p class="notice" style="text-align:center">현재 제출한 답: <b>${esc(rosterName(cur))}</b></p>` : ''}
-    ${others.length > 12 ? '<input type="text" data-guess-filter placeholder="🔎 이름으로 찾기" style="margin-top:12px">' : ''}
-    <div class="choices">${others.map(m => `<button class="choice ${cur === m.u ? 'on' : ''}" data-pick="${esc(m.u)}" data-name="${esc(m.n.toLowerCase())}">${esc(m.n)}</button>`).join('')}</div>
+    ${cur ? `<p class="current-pick">지금 제출한 답 <b>${esc(rosterName(cur))}</b></p>` : ''}
+    ${others.length > 12 ? '<input type="text" data-guess-filter placeholder="이름으로 찾기" style="margin-top:14px">' : ''}
+    <div class="choices">${others.map(m => `<button class="choice ${cur === m.u ? 'on' : ''}" data-pick="${esc(m.u)}" data-name="${esc(m.n.toLowerCase())}"><span>${esc(m.n)}</span></button>`).join('')}</div>
     <button class="btn block" data-act="submitGuess" disabled>${cur ? '바꿀 사람을 골라 주세요' : '한 명을 골라 주세요'}</button>
   </section>`;
 }
@@ -625,9 +698,16 @@ async function loadResults() {
       } else S.results = snap.data();
     } catch (e) {
       console.error(e);
-      if (box()) box().innerHTML = `<section class="card"><p class="muted">결과를 준비하는 중이에요… (${esc(errMsg(e))})</p></section>`;
+      if (box()) box().innerHTML = `<section class="sec"><p class="muted center">결과를 준비하는 중이에요… (${esc(errMsg(e))})</p></section>`;
       loadResults.tries = (loadResults.tries || 0) + 1;
-      if (loadResults.tries <= 6) setTimeout(loadResults, 5000);
+      // 마감 전에 열어 둔 연결로는 결과를 읽지 못하는 경우가 있어, 마감이 지났는데 거절되면 한 번 새로 불러온다
+      const key = `manito.reloaded.${S.roomId}`;
+      if (String(e?.code || '').includes('permission-denied') && Date.now() >= ms(S.room.endAt) + 3000 && loadResults.tries >= 2 && !sessionStorage.getItem(key)) {
+        try { sessionStorage.setItem(key, '1'); } catch { /* 무시 */ }
+        location.reload();
+        return;
+      }
+      if (loadResults.tries <= 6) setTimeout(loadResults, 4000);
       return;
     }
   }
@@ -635,18 +715,18 @@ async function loadResults() {
   const myName = S.me?.name, mine = R.rows.find(r => r.name === myName);
   const correct = R.rows.filter(r => r.ok === 1).length;
   el.innerHTML = `
-    ${mine ? `<section class="card target-card"><p class="muted">나의 마니또는…</p><div class="target-name">${esc(mine.manito)}</div>
-      <p>${mine.ok === 1 ? '🎉 정답! 마니또를 맞혔어요!' : mine.ok === 0 ? `아쉬워요! 내가 고른 답은 ${esc(mine.guess)}였어요.` : '맞히기에 참여하지 않았어요.'}</p></section>` : ''}
-    <section class="card"><h2>🏆 전체 결과표</h2>
-    <p class="muted small">참가 ${R.rows.length}명 · 마니또를 맞힌 사람 <b>${correct}명</b></p>
-    ${R.rows.length > 12 ? '<input type="text" data-result-filter placeholder="🔎 이름으로 찾기" style="margin:8px 0">' : ''}
+    ${mine ? `<section class="sec target">${art('result', 'sm')}<p class="eyebrow">나의 마니또는</p><div class="target-name"><span>${esc(mine.manito)}</span></div>
+      <p class="verdict">${mine.ok === 1 ? '정답! 마니또를 맞혔어요.' : mine.ok === 0 ? `아쉬워요. 내가 고른 답은 ${esc(mine.guess)}였어요.` : '맞히기에 참여하지 않았어요.'}</p></section>` : ''}
+    <section class="sec"><h2>전체 결과표</h2>
+    <p class="result-sum">참가 ${R.rows.length}명 · 마니또를 맞힌 사람 <b>${correct}명</b></p>
+    ${R.rows.length > 12 ? '<input type="text" data-result-filter placeholder="이름으로 찾기" style="margin:0 0 10px">' : ''}
     <table class="result-table"><thead><tr><th>이름</th><th>나의 마니또</th><th>내가 고른 답</th><th>결과</th></tr></thead>
     <tbody>${R.rows.map(r => `<tr class="${r.name === myName ? 'mine' : ''}" data-name="${esc(`${r.name} ${r.manito}`.toLowerCase())}"><td>${esc(r.name)}</td><td>${esc(r.manito)}</td><td>${esc(r.guess || '-')}</td>
       <td><span class="ox ${r.ok === 1 ? 'o' : r.ok === 0 ? 'x' : 'n'}">${r.ok === 1 ? 'O' : r.ok === 0 ? 'X' : '-'}</span></td></tr>`).join('')}</tbody></table>
-    ${R.chain.length ? `<div class="hr"></div><h3>🔗 마니또 고리</h3><p class="small muted">왼쪽 사람이 오른쪽 사람의 마니또였어요.</p>
-      <div class="chain">${R.chain.map(n => `<b>${esc(n)}</b>`).join(' → ')}</div>` : ''}
-    <div class="hr"></div>
-    <button class="btn block" data-act="resultImage">🖼️ 결과표 이미지로 저장</button></section>`;
+    </section>
+    ${R.chain.length ? `<section class="sec"><h2 class="sec-title">마니또 고리</h2><p class="small muted">왼쪽 사람이 오른쪽 사람의 마니또였어요.</p>
+      <div class="chain">${R.chain.map(n => `<b>${esc(n)}</b>`).join(' → ')}</div></section>` : ''}
+    <section class="sec"><button class="btn block" data-act="resultImage">${ico('download')}결과표 이미지로 저장</button></section>`;
   el.querySelector('[data-result-filter]')?.addEventListener('input', (e) => {
     const q = e.target.value.trim().toLowerCase();
     el.querySelectorAll('tbody tr').forEach(tr => { tr.hidden = q && !tr.dataset.name.includes(q); });
@@ -674,11 +754,11 @@ function compileResults(privSnap, guessSnap) {
 /* 결과표 이미지(25명씩 나눠 여러 장) */
 const ROWS_PER_IMAGE = 25;
 async function showResultImage() {
-  try { await Promise.all(['60px Jua', 'bold 30px "Gowun Dodum"', '30px "Gowun Dodum"'].map(f => document.fonts.load(f, '마니또'))); } catch { /* 글꼴 없이 진행 */ }
+  try { await Promise.all(['bold 60px "Gowun Batang"', '34px "Gowun Batang"', 'bold 30px "Gowun Dodum"', '30px "Gowun Dodum"'].map(f => document.fonts.load(f, '마니또'))); } catch { /* 글꼴 없이 진행 */ }
   const R = S.results, pages = Math.max(1, Math.ceil(R.rows.length / ROWS_PER_IMAGE));
   const urls = Array.from({ length: pages }, (_, i) => drawResultImage(i, pages));
   const base = S.room.title.replace(/[\\/:*?"<>|]/g, '').trim() || '마니또';
-  openModal('🖼️ 결과표 이미지', `${pages > 1 ? `<p class="small muted center">참가자가 많아 ${pages}장으로 나눴어요.</p>` : ''}
+  openModal('결과표 이미지', `${pages > 1 ? `<p class="small muted center">참가자가 많아 ${pages}장으로 나눴어요.</p>` : ''}
     ${urls.map((u, i) => `<img class="result-img" src="${u}" alt="마니또 결과표 ${i + 1}" style="margin-bottom:8px">
       <a class="btn ${pages > 1 ? 'line' : ''} block" href="${u}" download="${esc(base)}-마니또-결과${pages > 1 ? `-${i + 1}` : ''}.png" style="margin-bottom:16px">${pages > 1 ? `${i + 1}번 이미지 저장` : '이미지 파일로 저장'}</a>`).join('')}
     <p class="small muted center">휴대폰에서는 이미지를 <b>길게 눌러 저장</b>할 수도 있어요.</p>`);
@@ -687,7 +767,7 @@ function drawResultImage(page, pages) {
   const R = S.results, W = 1080, P = 64, rowH = 78;
   const rows = R.rows.slice(page * ROWS_PER_IMAGE, (page + 1) * ROWS_PER_IMAGE);
   const last = page === pages - 1;
-  const TITLE = '"Jua", "Gowun Dodum", sans-serif', BODY = '"Gowun Dodum", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+  const TITLE = '"Gowun Batang", "Gowun Dodum", serif', BODY = '"Gowun Dodum", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
   const meas = document.createElement('canvas').getContext('2d');
   meas.font = `30px ${BODY}`;
   const chainLines = last && R.chain.length ? wrapChain(meas, R.chain, W - P * 2 - 60) : [];
@@ -712,7 +792,7 @@ function drawResultImage(page, pages) {
   x.shadowColor = 'transparent';
   x.textAlign = 'center'; x.fillStyle = '#e85d70'; x.font = `34px ${TITLE}`;
   x.fillText(pages > 1 ? `MANITO RESULT  ${page + 1} / ${pages}` : 'MANITO RESULT', W / 2, 70);
-  x.fillStyle = '#3b2f2f'; x.font = `60px ${TITLE}`;
+  x.fillStyle = '#2a2321'; x.font = `bold 60px ${TITLE}`;
   x.fillText(fitText(x, S.room.title, W - 160), W / 2, 132);
   drawGiftIcon(x, W / 2, 196);
   x.font = `28px ${BODY}`; x.fillStyle = '#8a7a76';
@@ -750,7 +830,7 @@ function drawResultImage(page, pages) {
     x.strokeStyle = '#f3e6e1'; x.lineWidth = 1; x.beginPath(); x.moveTo(P + 10, y + rowH); x.lineTo(W - P - 10, y + rowH); x.stroke();
   });
   if (chainLines.length) {
-    x.textAlign = 'center'; x.fillStyle = '#3b2f2f'; x.font = `38px ${TITLE}`;
+    x.textAlign = 'center'; x.fillStyle = '#2a2321'; x.font = `bold 38px ${TITLE}`;
     x.fillText('마니또 고리', W / 2, chainTop + 30);
     x.font = `24px ${BODY}`; x.fillStyle = '#8a7a76';
     x.fillText('왼쪽 사람이 오른쪽 사람의 마니또였어요', W / 2, chainTop + 66);
@@ -797,22 +877,22 @@ function composer(kind, which) {
   if (!PAPER_IDS.includes(st.paper)) st.paper = 'cream';
   if (!FONT_IDS.includes(st.font)) st.font = 'gaegu';
   const html = `
-    <div class="fontpick" style="margin-bottom:14px"><button class="chip" data-kind="letter">💌 편지</button><button class="chip" data-kind="gift">🎁 기프티콘</button></div>
+    <div class="seg"><button data-kind="letter">${ico('pen')}편지</button><button data-kind="gift">${ico('gift')}기프티콘</button></div>
     <div data-pane="letter">
-      <p class="small muted">편지지 고르기</p>
+      <p class="pick-label">편지지</p>
       <div class="pickers">${PAPERS.map(([id, n]) => `<button class="swatch letter paper-${id}" data-paper="${id}"><b>${n}</b></button>`).join('')}</div>
-      <p class="small muted">글씨체</p>
+      <p class="pick-label">글씨체</p>
       <div class="fontpick">${FONTS.map(([id, n]) => `<button class="chip font-${id}" data-font="${id}" style="font-size:16px">${n}</button>`).join('')}</div>
       <div class="letter compose-paper" data-paperbox><textarea maxlength="2000" placeholder="To. ${esc(toLabel)}&#10;&#10;마음을 담아 적어 보세요…"></textarea></div>
-      <p class="small muted" style="margin-top:6px">받는 사람에게 보낸 사람 이름은 표시되지 않아요. 보낸 편지는 수정·삭제할 수 없어요.</p>
+      <p class="small muted" style="margin-top:10px">받는 사람에게 보낸 사람 이름은 표시되지 않아요. 보낸 편지는 수정·삭제할 수 없어요.</p>
     </div>
     <div data-pane="gift">
-      <label class="btn ghost block" style="margin-bottom:10px">📷 기프티콘 사진 고르기<input type="file" accept="image/*" hidden></label>
+      <label class="btn line block" style="margin-bottom:12px">${ico('camera')}기프티콘 사진 고르기<input type="file" accept="image/*" hidden></label>
       <div data-preview class="center"></div>
-      <label class="field" style="margin-top:10px"><span>한마디 (선택)</span><input type="text" data-note maxlength="200" placeholder="맛있게 먹어요! ☕"></label>
+      <label class="field" style="margin-top:14px"><span>한마디 (선택)</span><input type="text" data-note maxlength="200" placeholder="맛있게 먹어요!"></label>
       <p class="small muted">카카오톡 선물하기 등에서 받은 기프티콘을 <b>이미지로 저장하거나 캡처</b>해서 올리세요. 바코드가 잘 보이도록 화질을 유지해 보내요.</p>
     </div>
-    <button class="btn block" data-send style="margin-top:12px">보내기</button>`;
+    <button class="btn accent block" data-send style="margin-top:16px">${ico('send')}보내기</button>`;
   openModal(`To. ${esc(toLabel)}`, html, (el) => {
     const ta = el.querySelector('textarea');
     const sync = () => {
@@ -831,7 +911,7 @@ function composer(kind, which) {
       const pv = el.querySelector('[data-preview]'); pv.innerHTML = '<p class="muted">사진을 준비하는 중…</p>';
       try {
         st.image = await compressImage(file);
-        pv.innerHTML = `<img src="${st.image}" alt="미리보기" style="max-width:100%;max-height:320px;border-radius:12px;box-shadow:var(--shadow)">`;
+        pv.innerHTML = `<img class="preview-img" src="${st.image}" alt="미리보기">`;
       } catch (err) { st.image = ''; pv.innerHTML = `<p class="muted">${esc(err.message)}</p>`; }
     });
     el.querySelector('[data-send]').addEventListener('click', (e) => busy(e.currentTarget, async () => {
@@ -842,7 +922,7 @@ function composer(kind, which) {
         from: fromRole, type: st.kind, paper: st.paper, font: st.font, text, image: st.kind === 'gift' ? st.image : '',
         createdAt: fb.serverTimestamp(),
       });
-      closeModal(); toast(st.kind === 'gift' ? '🎁 선물을 보냈어요!' : '💌 편지를 보냈어요!');
+      closeModal(); toast(st.kind === 'gift' ? '선물을 보냈어요' : '편지를 보냈어요');
     }));
     sync();
   });
@@ -894,12 +974,14 @@ function bindRoom() {
     copyText(`🎁 [${r.title}] 마니또에 초대합니다!\n아래 링크를 눌러 카톡 대화명으로 참가해 주세요 💌\n⏰ 참가 마감: ${fmtDate(toDate(r.matchAt))}\n🏁 마니또 마감: ${fmtDate(toDate(r.endAt))}${r.budget ? `\n💰 선물 예산: ${r.budget}` : ''}\n👉 ${shareLink()}`, '초대 메시지를 복사했어요. 카톡방에 붙여 넣으세요!');
   });
   $app.querySelector('[data-act=showMembers]')?.addEventListener('click', (e) => busy(e.currentTarget, () => showMembers()));
+  $app.querySelector('[data-act=showCode]')?.addEventListener('click', () => showCodeModal());
   const jf = document.getElementById('joinForm');
   jf?.addEventListener('submit', (e) => {
     e.preventDefault();
     busy(jf.querySelector('button'), async () => {
       const name = jf.name.value.trim();
       if (!name) throw new Error('카톡 대화명을 입력해 주세요.');
+      if (looksLikeCode(name)) throw new Error('비밀 코드가 아니라 카톡 대화명을 적어 주세요.');
       await assertNameFree(name);
       await fb.setDoc(roomRef('members', S.user.uid), { name, joinedAt: fb.serverTimestamp() });
       toast('참가 완료! 모집 마감 후 매칭돼요.');
@@ -908,6 +990,7 @@ function bindRoom() {
   $app.querySelector('[data-act=rename]')?.addEventListener('click', (e) => {
     const name = prompt('새 카톡 대화명 (20자 이내)', S.me?.name || '')?.trim().slice(0, 20); if (!name || name === S.me?.name) return;
     busy(e.currentTarget, async () => {
+      if (looksLikeCode(name)) throw new Error('비밀 코드가 아니라 카톡 대화명을 적어 주세요.');
       await assertNameFree(name);
       await fb.setDoc(roomRef('members', S.user.uid), { name, joinedAt: S.me.joinedAt });
       S.me.name = name; renderRoom(); toast('이름을 바꿨어요');
@@ -932,13 +1015,13 @@ function bindTab(el) {
   el.querySelectorAll('[data-compose]').forEach(b => b.addEventListener('click', () => composer(b.dataset.compose, b.dataset.chat)));
   el.querySelectorAll('[data-unwrap]').forEach(w => w.addEventListener('click', () => {
     const opened = lsGet('manito.opened', []); opened.push(w.dataset.unwrap); lsSet('manito.opened', opened.slice(-300));
-    toast('🎉 선물이 도착했어요!'); renderTabBody();
+    toast('선물이 도착했어요'); renderTabBody();
   }));
   el.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
     const m = findMsg(b.dataset.view); if (!m || !SAFE_IMG.test(m.image || '')) return;
-    openModal('🎁 기프티콘', `<div class="viewer"><img src="${m.image}" alt="기프티콘"></div>
+    openModal('기프티콘', `<div class="viewer"><img src="${m.image}" alt="기프티콘"></div>
       <p class="small muted center" style="margin:10px 0">이미지를 <b>길게 눌러 저장</b>하거나 아래 버튼을 누르세요.</p>
-      <a class="btn block" href="${m.image}" download="gifticon-${esc(m.id)}.jpg">이미지 저장</a>`);
+      <a class="btn block" href="${m.image}" download="gifticon-${esc(m.id)}.jpg">${ico('download')}이미지 저장</a>`);
   }));
   el.querySelector('[data-guess-filter]')?.addEventListener('input', (e) => {
     const q = e.target.value.trim().toLowerCase();
