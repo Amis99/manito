@@ -406,26 +406,37 @@ async function renderHome() {
   }
 }
 
-/* ───────────── 방 참여(모집 중인 방 목록) ───────────── */
+/* ───────────── 방 참여(모집 중인 방 · 진행 중인 방 목록) ───────────── */
 async function renderJoinList() {
   $app.innerHTML = `
     <section class="sec" style="padding-top:20px"><h1 class="display">방 참여</h1>
       <p class="lead" style="font-size:14.5px">참가할 방을 고른 뒤 방을 만든 사람에게 받은 <b>방 비밀번호</b>를 넣어 주세요. 초대 링크를 받았다면 링크를 눌러도 돼요.</p></section>
-    <section class="sec"><h2 class="sec-title">참가자를 모으는 방</h2><div class="list-rooms" id="openRooms"><p class="muted">불러오는 중…</p></div></section>`;
+    <section class="sec"><h2 class="sec-title">참가자를 모으는 방</h2><div class="list-rooms" id="openRooms"><p class="muted">불러오는 중…</p></div></section>
+    <section class="sec"><h2 class="sec-title">진행 중인 방</h2><p class="muted small">모집이 끝난 방이라 새로 참가할 수는 없어요.</p><div class="list-rooms" id="runRooms"><p class="muted">불러오는 중…</p></div></section>`;
+  const fill = (elId, html) => { const el = document.getElementById(elId); if (el) el.innerHTML = html; };
   try {
-    const [snap, mine] = await Promise.all([
-      fb.getDocs(fb.query(fb.collection(db, 'rooms'), fb.where('matchAt', '>', fb.Timestamp.now()), fb.orderBy('matchAt'), fb.limit(50))),
+    const now = fb.Timestamp.now();
+    const [openSnap, runSnap, mine] = await Promise.all([
+      fb.getDocs(fb.query(fb.collection(db, 'rooms'), fb.where('matchAt', '>', now), fb.orderBy('matchAt'), fb.limit(50))),
+      fb.getDocs(fb.query(fb.collection(db, 'rooms'), fb.where('endAt', '>', now), fb.orderBy('endAt'), fb.limit(100))),
       loadMyRooms().catch(() => []),
     ]);
-    const list = document.getElementById('openRooms'); if (!list) return;
     const mineIds = new Set(mine.map(r => r.id));
-    const rooms = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    list.innerHTML = rooms.length
-      ? rooms.map(r => roomRow(r, `모집 마감 ${esc(fmtShort(toDate(r.matchAt)))}${mineIds.has(r.id) ? ' · 참가 중' : ''}`)).join('')
-      : '<p class="muted">지금 참가자를 모으는 방이 없어요. 메뉴의 「방 개설」에서 새 방을 만들 수 있어요.</p>';
+    const joined = (r) => mineIds.has(r.id) ? ' · 참가 중' : '';
+    const open = openSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    // 모집이 끝난 방 — 매칭된 방과, 마감 뒤 하루가 안 된 매칭 전 방(아직 아무도 열지 않아 매칭되지 않은 방)
+    const t = Date.now();
+    const run = runSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .filter(r => ms(r.matchAt) <= t && (r.matched || t - ms(r.matchAt) < 24 * 3600e3));
+    fill('openRooms', open.length
+      ? open.map(r => roomRow(r, `모집 마감 ${esc(fmtShort(toDate(r.matchAt)))}${joined(r)}`)).join('')
+      : '<p class="muted">지금 참가자를 모으는 방이 없어요. 메뉴의 「방 개설」에서 새 방을 만들 수 있어요.</p>');
+    fill('runRooms', run.length
+      ? run.map(r => roomRow(r, `${r.matched ? `${(r.roster || []).length}명 · ` : ''}마니또 마감 ${esc(fmtShort(toDate(r.endAt)))}${joined(r)}`)).join('')
+      : '<p class="muted">지금 진행 중인 방이 없어요.</p>');
   } catch (e) {
     console.error(e);
-    const list = document.getElementById('openRooms'); if (list) list.innerHTML = `<p class="muted">${esc(errMsg(e))}</p>`;
+    fill('openRooms', `<p class="muted">${esc(errMsg(e))}</p>`); fill('runRooms', '');
   }
 }
 
@@ -531,12 +542,14 @@ function openRoom(id) {
     const first = !S.room;
     S.room = snap.data();
     if (first) {
-      lsSet(lastKey, id);
+      // 마지막으로 본 방 = 내가 참가한 방이나 아직 모집 중인 방(참가하지 않은 채 진행 중인 방을 구경만 했으면 기억하지 않는다)
+      if (Date.now() < ms(S.room.matchAt)) lsSet(lastKey, id);
       // 내 참가 정보(1건)만 실시간으로 확인 — 100명 이상이어도 읽기 비용이 늘지 않도록 전체 명단은 필요할 때만 불러옴
       // 서버에 저장되기 전의 사본은 건너뛴다(방 비밀번호가 틀려 거절되면 「참가 완료」가 잠깐 떴다 사라지지 않게)
       S.unsub.push(fb.onSnapshot(roomRef('members', S.user.uid), { includeMetadataChanges: true }, (m) => {
         if (m.metadata.hasPendingWrites) return;
         const was = S.me; S.me = m.exists() ? { id: m.id, ...m.data() } : null;
+        if (S.me) lsSet(lastKey, id);
         updateMeBtn();
         if (Boolean(was) !== Boolean(S.me) || was === undefined) { refreshCount(); renderRoom(); }
       }));
@@ -746,7 +759,7 @@ async function tryMatching(attempt) {
 /* 참가하지 않은 사람 */
 function renderOutsider() {
   return `<section class="sec state">${art('mask', 'sm')}<h2>이미 시작된 마니또예요</h2><p class="lead">모집이 마감되어 새로 참가할 수 없어요. 다른 대화명으로 참가했다면 로그아웃한 뒤 그 대화명으로 로그인하세요.</p>
-      <div class="textlinks"><button class="linkbtn" data-act="logout">로그아웃</button></div></section>`;
+      <div class="textlinks"><a class="linkbtn" href="#/join">다른 방 보기</a><span class="dot"></span><button class="linkbtn" data-act="logout">로그아웃</button></div></section>`;
 }
 
 /* 진행 단계(참가자) */
