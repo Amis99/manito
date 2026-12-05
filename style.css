@@ -443,6 +443,28 @@ input:focus, textarea:focus, select:focus { box-shadow: inset 0 0 0 1.5px var(--
 .result-img { width: 100%; border-radius: 12px; box-shadow: 0 10px 26px -14px rgba(80, 40, 30, .4); }
 .verdict { font-size: 15.5px; color: var(--ink-2); }
 
+/* 마니또 일기 */
+.diary-lead { font-family: var(--serif); font-size: 21px; line-height: 1.45; margin: 2px 0 10px; }
+.diary { display: flex; flex-direction: column; gap: 14px; }
+.diary-day { margin: 12px 2px -4px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.diary-day:first-child { margin-top: 0; }
+.diary-entry { display: flex; flex-direction: column; gap: 8px; }
+.diary-body { min-height: 0; }
+.diary-img { display: block; width: 100%; max-height: 440px; object-fit: contain; background: #fff; border-radius: 12px; box-shadow: 0 10px 26px -14px rgba(80, 40, 30, .4); cursor: zoom-in; }
+.diary-meta { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 4px; font-size: 12px; color: var(--muted); }
+.diary-acts { display: flex; gap: 14px; }
+.diary-acts .linkbtn { font-size: 13px; padding: 2px; }
+.diary-people { margin-top: 8px; }
+.diary-person { border-bottom: 1px solid var(--line-2); }
+.diary-person > button {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 2px;
+  border: 0; background: none; text-align: left; font-size: 15px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+}
+.diary-person > button > span { min-width: 0; overflow-wrap: anywhere; }
+.diary-person > button .ico { color: var(--muted); transition: transform .15s; }
+.diary-person.open > button .ico { transform: rotate(180deg); }
+.diary-panel { padding: 2px 0 20px; }
+
 /* 내 방 목록 */
 .list-rooms a { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line-2); text-decoration: none; color: var(--ink); }
 .list-rooms a:last-child { border-bottom: 0; }

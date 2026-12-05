@@ -35,7 +35,8 @@ let quietAuth = false;
 const S = {
   user: null, authReady: false, myRooms: null,
   roomId: null, room: null, me: undefined, count: null, priv: undefined, guess: undefined,
-  toMsgs: [], fromMsgs: [], tab: 'to', results: null, unsub: [], timer: null, phase: null,
+  toMsgs: [], fromMsgs: [], tab: 'to', results: null, resultsP: null, unsub: [], timer: null, phase: null,
+  myDiary: undefined, diaryCache: {}, diaryById: {},
 };
 const MAX_MEMBERS = 490;
 
@@ -96,6 +97,8 @@ const ICONS = {
   logout: '<path d="M14 4H5.5A1.5 1.5 0 0 0 4 5.5v13A1.5 1.5 0 0 0 5.5 20H14"/><path d="M10 12h10M16 8l4 4-4 4"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8.5-8.5M16 7l3 3"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  book: '<path d="M5 5.5A1.5 1.5 0 0 1 6.5 4H19v13H6.5A1.5 1.5 0 0 0 5 18.5z"/><path d="M5 18.5A1.5 1.5 0 0 0 6.5 20H19v-3"/><path d="M9 8.5h6"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 // 그림(코덱스가 그린 일러스트) — 불러오지 못하면 자리만 비운다
@@ -302,7 +305,7 @@ function showPasswordModal() {
 function cleanup() {
   S.unsub.forEach(u => u()); S.unsub = [];
   clearInterval(S.timer); S.timer = null;
-  Object.assign(S, { roomId: null, room: null, me: undefined, count: null, priv: undefined, guess: undefined, toMsgs: [], fromMsgs: [], results: null, phase: null, privWatching: false, matchTimer: null, tab: 'to' });
+  Object.assign(S, { roomId: null, room: null, me: undefined, count: null, priv: undefined, guess: undefined, toMsgs: [], fromMsgs: [], results: null, resultsP: null, phase: null, privWatching: false, matchTimer: null, tab: 'to', myDiary: undefined, diaryCache: {}, diaryById: {} });
 }
 function route() {
   if (!S.authReady) return;
@@ -393,6 +396,7 @@ async function renderHome() {
         <li>친구들이 카톡 대화명으로 가입한 뒤 <b>방 비밀번호</b>를 넣어 참가해요.</li>
         <li><b>모집 마감 시각</b>이 지나면 자동으로 매칭되어, 각자 몰래 챙겨 줄 친구(마니띠)가 정해져요.</li>
         <li>편지를 쓰고 <b>기프티콘 사진</b>을 보내요. 받는 사람에게는 이름 대신 「나의 마니또」로만 보여요.</li>
+        <li>몰래 챙겨 준 일은 <b>일기</b>에 글과 캡처로 적어 둬요. 마니또가 끝날 때까지는 나만 보고, 끝나면 방 사람들 모두에게 공개돼요.</li>
         <li>마감날 <b>나의 마니또가 누구인지</b> 맞히고, 마니또 마감 시각이 지나면 전체 결과표가 공개돼요.</li>
       </ol></section>`;
   try {
@@ -592,6 +596,13 @@ function startPrivWatch() {
   S.unsub.push(fb.onSnapshot(roomRef('guesses', uid), (snap) => {
     S.guess = snap.exists() ? snap.data() : null; if (S.tab === 'guess' && S.phase === 'guess') renderTabBody();
   }, () => { S.guess = null; }));
+  // 내가 쓴 일기(마감 전에는 나만 읽을 수 있다)
+  S.unsub.push(fb.onSnapshot(diaryQuery(uid), (snap) => {
+    S.myDiary = diaryEntries(snap);
+    if (S.tab !== 'diary') return;
+    if (S.phase !== 'reveal') renderTabBody();
+    else { const box = document.getElementById('myDiaryBox'); if (box) { box.innerHTML = myDiaryRevealHTML(); bindDiary(box); } }
+  }, (e) => { console.error(e); S.myDiary = []; if (S.tab === 'diary' && S.phase !== 'reveal') renderTabBody(); }));
 }
 function subscribeChat(which, chatId, tries = 0) {
   const roomId = S.roomId;
@@ -764,7 +775,7 @@ function renderOutsider() {
 
 /* 진행 단계(참가자) */
 function renderPlay() {
-  const tabs = [['to', '내 마니띠'], ['from', '나의 마니또'], ['guess', S.phase === 'reveal' ? '결과' : '맞히기']];
+  const tabs = [['to', '내 마니띠'], ['from', '나의 마니또'], ['diary', '일기'], ['guess', S.phase === 'reveal' ? '결과' : '맞히기']];
   return `<nav class="tabs">${tabs.map(([k, l]) => `<button class="tab ${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}<span class="badge" data-badge="${k}" hidden></span></button>`).join('')}</nav>
     <div id="tabBody"></div>`;
 }
@@ -772,10 +783,17 @@ function renderTabBody() {
   const el = document.getElementById('tabBody'); if (!el) return;
   if (S.tab === 'to') el.innerHTML = tabTo();
   else if (S.tab === 'from') el.innerHTML = tabFrom();
+  else if (S.tab === 'diary') el.innerHTML = S.phase === 'reveal' ? '<div id="diaryBox"><section class="sec"><p class="muted center">일기를 불러오는 중…</p></section></div>' : tabDiary();
   else el.innerHTML = S.phase === 'reveal' ? '<div id="resultBox"><section class="sec"><p class="muted center">결과를 불러오는 중…</p></section></div>' : tabGuess();
   bindTab(el);
   markSeen();
   if (S.tab === 'guess' && S.phase === 'reveal') loadResults();
+  if (S.tab === 'diary' && S.phase === 'reveal') loadDiaryReveal();
+}
+function switchTab(k) {
+  S.tab = k;
+  $app.querySelectorAll('[data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === k));
+  renderTabBody();
 }
 const canSend = () => S.phase === 'play' || S.phase === 'guess';
 function tabTo() {
@@ -840,21 +858,35 @@ function tabGuess() {
 }
 
 /* ───────────── 결과 ───────────── */
+// 결과표 — 결과 탭과 일기 탭이 함께 쓴다(동시에 열어도 한 번만 읽는다)
+function ensureResults() {
+  if (S.results) return Promise.resolve(S.results);
+  if (!S.resultsP) {
+    const roomId = S.roomId;
+    S.resultsP = (async () => {
+      const ref = roomRef('meta', 'results');
+      let snap = await fb.getDoc(ref), data;
+      if (!snap.exists()) {
+        // 처음 결과를 여는 참가자가 집계해 한 번만 저장
+        const [priv, gs] = await Promise.all([fb.getDocs(roomCol('private')), fb.getDocs(roomCol('guesses'))]);
+        data = compileResults(priv, gs);
+        try { await fb.setDoc(ref, { ...data, createdAt: fb.serverTimestamp() }); } catch (e) { console.warn('results already saved', e?.code); }
+        snap = await fb.getDoc(ref);
+      }
+      const R = snap.exists() ? snap.data() : data;
+      if (S.roomId === roomId) S.results = R;
+      return R;
+    })();
+    S.resultsP.catch(() => { S.resultsP = null; });
+  }
+  return S.resultsP;
+}
 async function loadResults() {
   const box = () => document.getElementById('resultBox');
   if (!box()) return;
   if (!S.results) {
     try {
-      const ref = roomRef('meta', 'results');
-      let snap = await fb.getDoc(ref);
-      if (!snap.exists()) {
-        // 처음 결과를 여는 참가자가 집계해 한 번만 저장
-        const [priv, gs] = await Promise.all([fb.getDocs(roomCol('private')), fb.getDocs(roomCol('guesses'))]);
-        const data = compileResults(priv, gs);
-        try { await fb.setDoc(ref, { ...data, createdAt: fb.serverTimestamp() }); } catch (e) { console.warn('results already saved', e?.code); }
-        snap = await fb.getDoc(ref);
-        S.results = snap.exists() ? snap.data() : data;
-      } else S.results = snap.data();
+      await ensureResults();
     } catch (e) {
       console.error(e);
       if (box()) box().innerHTML = `<section class="sec"><p class="muted center">결과를 준비하는 중이에요… (${esc(errMsg(e))})</p></section>`;
@@ -875,7 +907,8 @@ async function loadResults() {
   const correct = R.rows.filter(r => r.ok === 1).length;
   el.innerHTML = `
     ${mine ? `<section class="sec target">${art('result', 'sm')}<p class="eyebrow">나의 마니또는</p><div class="target-name"><span>${esc(mine.manito)}</span></div>
-      <p class="verdict">${mine.ok === 1 ? '정답! 마니또를 맞혔어요.' : mine.ok === 0 ? `아쉬워요. 내가 고른 답은 ${esc(mine.guess)}였어요.` : '맞히기에 참여하지 않았어요.'}</p></section>` : ''}
+      <p class="verdict">${mine.ok === 1 ? '정답! 마니또를 맞혔어요.' : mine.ok === 0 ? `아쉬워요. 내가 고른 답은 ${esc(mine.guess)}였어요.` : '맞히기에 참여하지 않았어요.'}</p>
+      ${mine.manito !== '-' ? `<div class="textlinks"><button class="linkbtn" data-go-diary>${ico('book')}${esc(mine.manito)}님의 마니또 일기 보기</button></div>` : ''}</section>` : ''}
     <section class="sec"><h2>전체 결과표</h2>
     <p class="result-sum">참가 ${R.rows.length}명 · 마니또를 맞힌 사람 <b>${correct}명</b></p>
     ${R.rows.length > 12 ? '<input type="text" data-result-filter placeholder="이름으로 찾기" style="margin:0 0 10px">' : ''}
@@ -891,6 +924,10 @@ async function loadResults() {
     el.querySelectorAll('tbody tr').forEach(tr => { tr.hidden = q && !tr.dataset.name.includes(q); });
   });
   el.querySelector('[data-act=resultImage]').addEventListener('click', (e) => busy(e.currentTarget, showResultImage));
+  el.querySelector('[data-go-diary]')?.addEventListener('click', () => {
+    switchTab('diary');
+    document.querySelector('.tabs')?.scrollIntoView({ block: 'start' });
+  });
 }
 function compileResults(privSnap, guessSnap) {
   const priv = {}; privSnap.forEach(d => { priv[d.id] = d.data(); });
@@ -1105,6 +1142,167 @@ async function compressImage(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* ───────────── 마니또 일기 ─────────────
+   마니띠를 몰래 챙긴 일을 글과 캡처로 적어 둔다. 마니또 마감 전까지는 쓴 사람만 읽을 수 있고(보안 규칙),
+   마감(결과 공개) 시각이 지나면 방 참가자 모두가 읽는다. 마감 뒤에는 읽는 횟수를 줄이려고 사람마다 눌렀을 때만 불러온다. */
+const diaryQuery = (uid) => fb.query(roomCol('diaries'), fb.where('author', '==', uid));
+function diaryEntries(snap) {
+  const t = (d) => ms(d.createdAt) || Date.now();
+  return snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).sort((a, b) => t(a) - t(b));
+}
+const LOADING_HTML = '<p class="muted center" style="padding:40px 0">불러오는 중…</p>';
+const NOT_MATCHED_HTML = '<section class="sec state"><p class="lead">이번 매칭에 포함되지 않았어요.</p></section>';
+function tabDiary() {
+  if (S.priv === undefined) return LOADING_HTML;
+  if (!S.priv) return NOT_MATCHED_HTML;
+  const name = S.priv.targetName, list = S.myDiary;
+  return `<section class="sec target">${art('letter', 'sm')}<p class="eyebrow">마니또 일기</p>
+      <h2 class="diary-lead">${esc(name)}님을 몰래 챙긴 일을<br>글과 캡처로 남겨 두세요</h2>
+      <p class="muted small">지금은 나만 볼 수 있어요. 마니또가 끝나는 ${esc(fmtDate(toDate(S.room.endAt)))}에 방 사람들 모두에게 공개돼요.</p>
+      ${canSend() ? `<button class="btn accent block" data-diary-new style="margin-top:20px">${ico('pen')}일기 쓰기</button>` : ''}
+    </section>
+    <section class="sec"><h2 class="sec-title">내가 쓴 일기${list?.length ? ` ${list.length}편` : ''}</h2>
+      ${list === undefined ? '<p class="muted center">불러오는 중…</p>' : diaryList(list, canSend(), '아직 쓴 일기가 없어요.<br>몰래 한 일을 그날그날 적어 두면 마지막 날 다 같이 볼 수 있어요.')}</section>`;
+}
+function diaryList(list, editable, emptyMsg) {
+  if (!list.length) return `<div class="empty">${emptyMsg}</div>`;
+  let day = '';
+  return `<div class="diary">${list.map(d => {
+    S.diaryById[d.id] = d;
+    const at = toDate(d.createdAt), dk = fmtDay(at);
+    const head = dk !== day ? `<p class="diary-day">${esc(dk)}</p>` : ''; day = dk;
+    const font = FONT_IDS.includes(d.font) ? d.font : 'gaegu';
+    const img = SAFE_IMG.test(d.image || '') ? `<img class="diary-img" src="${d.image}" alt="캡처" data-diary-view="${esc(d.id)}">` : '';
+    return `${head}<article class="diary-entry">
+      ${d.text ? `<div class="letter paper-cream font-${font} diary-body">${esc(d.text)}</div>` : ''}${img}
+      <div class="diary-meta"><span>${esc(fmtTime(at))}${d.editedAt ? ' · 고침' : ''}</span>${editable ? `<span class="diary-acts"><button type="button" class="linkbtn" data-diary-edit="${esc(d.id)}">고치기</button><button type="button" class="linkbtn danger" data-diary-del="${esc(d.id)}">지우기</button></span>` : ''}</div>
+    </article>`;
+  }).join('')}</div>`;
+}
+function diaryComposer(entry) {
+  if (!S.priv) return;
+  const name = S.priv.targetName;
+  const st = { font: entry?.font || lsGet('manito.font', 'gaegu'), image: entry?.image || '' };
+  if (!FONT_IDS.includes(st.font)) st.font = 'gaegu';
+  if (!SAFE_IMG.test(st.image)) st.image = '';
+  openModal(entry ? '일기 고치기' : '마니또 일기', `
+    <p class="small muted" style="margin:0 0 16px">${esc(name)}님을 위해 몰래 한 일을 적어 두세요. 마니또가 끝날 때까지는 나만 볼 수 있어요.</p>
+    <p class="pick-label">글씨체</p>
+    <div class="fontpick">${FONTS.map(([id, n]) => `<button type="button" class="chip font-${id}" data-font="${id}" style="font-size:16px">${n}</button>`).join('')}</div>
+    <div class="letter compose-paper paper-cream" data-paperbox><textarea maxlength="2000" placeholder="예) 오늘 ${esc(name)}님 책상에 몰래 귤 두 개를 두고 왔다."></textarea></div>
+    <p class="pick-label" style="margin-top:20px">캡처 · 사진 (선택)</p>
+    <label class="btn line block">${ico('camera')}캡처 고르기<input type="file" accept="image/*" hidden></label>
+    <div data-preview class="center"></div>
+    <p class="small muted">보낸 카톡이나 선물 화면을 캡처해 올리면 돼요. 일기 한 편에 한 장을 붙일 수 있어요.</p>
+    <button class="btn accent block" data-save style="margin-top:16px">${ico('book')}${entry ? '고친 내용 저장' : '일기 저장'}</button>`, (el) => {
+    const ta = el.querySelector('textarea'); ta.value = entry?.text || '';
+    const pv = el.querySelector('[data-preview]');
+    const sync = () => {
+      el.querySelectorAll('[data-font]').forEach(b => b.classList.toggle('on', b.dataset.font === st.font));
+      el.querySelector('[data-paperbox]').className = `letter compose-paper paper-cream font-${st.font}`;
+    };
+    const showImage = () => {
+      pv.innerHTML = st.image ? `<img class="preview-img" src="${st.image}" alt="미리보기" style="margin-top:12px">
+        <div class="textlinks" style="margin-top:4px"><button type="button" class="linkbtn danger" data-img-clear>사진 빼기</button></div>` : '';
+      pv.querySelector('[data-img-clear]')?.addEventListener('click', () => { st.image = ''; showImage(); });
+    };
+    el.querySelectorAll('[data-font]').forEach(b => b.addEventListener('click', () => { st.font = b.dataset.font; lsSet('manito.font', st.font); sync(); }));
+    el.querySelector('input[type=file]').addEventListener('change', async (e) => {
+      const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+      pv.innerHTML = '<p class="muted" style="margin-top:12px">사진을 준비하는 중…</p>';
+      try { st.image = await compressImage(file); } catch (err) { toast(err.message, 3500); }
+      showImage();
+    });
+    el.querySelector('[data-save]').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const text = ta.value.trim();
+      if (!text && !st.image) throw new Error('몰래 한 일을 적거나 캡처를 붙여 주세요.');
+      if (Date.now() >= ms(S.room.endAt)) throw new Error('마니또가 끝나서 더 쓸 수 없어요.');
+      if (entry) await fb.updateDoc(roomRef('diaries', entry.id), { font: st.font, text, image: st.image, editedAt: fb.serverTimestamp() });
+      else await fb.addDoc(roomCol('diaries'), { author: S.user.uid, font: st.font, text, image: st.image, createdAt: fb.serverTimestamp() });
+      closeModal(); toast(entry ? '일기를 고쳤어요' : '일기를 저장했어요');
+    }));
+    sync(); showImage();
+  });
+}
+function viewDiaryImage(id) {
+  const d = S.diaryById[id]; if (!d || !SAFE_IMG.test(d.image || '')) return;
+  openModal('캡처', `<div class="viewer"><img src="${d.image}" alt="캡처"></div>
+    <p class="small muted center" style="margin:10px 0">이미지를 <b>길게 눌러 저장</b>하거나 아래 버튼을 누르세요.</p>
+    <a class="btn block" href="${d.image}" download="manito-diary-${esc(d.id)}.jpg">${ico('download')}이미지 저장</a>`);
+}
+// 마감 뒤 일기 탭 — 나의 마니또가 쓴 일기 · 내가 쓴 일기 · 다른 사람들의 일기(누르면 열림)
+const myDiaryRevealHTML = () => S.myDiary === undefined ? '<p class="muted center">불러오는 중…</p>'
+  : diaryList(S.myDiary, false, '이번 마니또에서는 일기를 쓰지 않았어요.');
+async function loadDiaryReveal() {
+  const box = () => document.getElementById('diaryBox');
+  if (!box() || S.priv === undefined) return;   // 매칭 정보가 오면 탭을 다시 그리면서 다시 부른다
+  if (!S.priv) { box().innerHTML = NOT_MATCHED_HTML; return; }
+  const token = loadDiaryReveal.token = (loadDiaryReveal.token || 0) + 1;
+  let R;
+  try { R = await ensureResults(); }
+  catch (e) {
+    console.error(e);
+    if (token !== loadDiaryReveal.token || !box()) return;
+    box().innerHTML = `<section class="sec"><p class="muted center">일기를 준비하는 중이에요… (${esc(errMsg(e))})</p></section>`;
+    loadDiaryReveal.tries = (loadDiaryReveal.tries || 0) + 1;
+    if (loadDiaryReveal.tries <= 6) setTimeout(loadDiaryReveal, 4000);
+    return;
+  }
+  const el = box(); if (!el || token !== loadDiaryReveal.token) return;
+  const mine = R.rows.find(r => r.name === S.me?.name);
+  const manito = mine && mine.manito !== '-' ? roster().find(m => m.n === mine.manito) : null;
+  const targetOf = (n) => R.rows.find(r => r.manito === n)?.name || '';
+  const others = roster().filter(m => m.u !== S.user.uid && m.u !== manito?.u);
+  el.innerHTML = `
+    ${manito ? `<section class="sec"><p class="eyebrow">나의 마니또가 쓴 일기</p><h2 class="diary-lead">${esc(manito.n)}님이 나를 몰래 챙긴 기록</h2>
+      <div data-diary-of="${esc(manito.u)}"><p class="muted center">불러오는 중…</p></div></section>` : ''}
+    <section class="sec"><p class="eyebrow">내가 쓴 일기</p><h2 class="diary-lead">내가 ${esc(S.priv.targetName)}님을 몰래 챙긴 기록</h2>
+      <div id="myDiaryBox">${myDiaryRevealHTML()}</div></section>
+    ${others.length ? `<section class="sec"><h2 class="sec-title">다른 사람들의 마니또 일기</h2>
+      <p class="small muted" style="margin:0">이름을 누르면 그 사람이 마니띠를 몰래 챙긴 기록이 열려요. 화살표 오른쪽 사람이 마니띠예요.</p>
+      ${others.length > 12 ? '<input type="text" data-diary-filter placeholder="이름으로 찾기" style="margin:14px 0 2px">' : ''}
+      <div class="diary-people">${others.map(m => `<div class="diary-person" data-name="${esc(`${m.n} ${targetOf(m.n)}`.toLowerCase())}">
+        <button type="button" data-diary-open="${esc(m.u)}" data-who="${esc(m.n)}"><span><b>${esc(m.n)}</b> <span class="muted">→ ${esc(targetOf(m.n))}</span></span>${ico('chev')}</button>
+        <div class="diary-panel" data-diary-of="${esc(m.u)}" hidden></div></div>`).join('')}</div></section>` : ''}`;
+  bindDiary(el);
+  if (manito) fillDiary(manito.u, el.querySelector(`[data-diary-of="${manito.u}"]`), `${esc(manito.n)}님은 일기를 남기지 않았어요.`);
+}
+async function fillDiary(uid, holder, emptyMsg) {
+  if (!holder) return;
+  try {
+    if (!S.diaryCache[uid]) S.diaryCache[uid] = diaryEntries(await fb.getDocs(diaryQuery(uid)));
+    if (!holder.isConnected) return;
+    holder.innerHTML = diaryList(S.diaryCache[uid], false, emptyMsg);
+    holder.dataset.filled = '1';
+    bindDiary(holder);
+  } catch (e) {
+    console.error(e);
+    if (holder.isConnected) holder.innerHTML = `<p class="muted center small">일기를 불러오지 못했어요. 이름을 다시 눌러 주세요. (${esc(errMsg(e))})</p>`;
+  }
+}
+function bindDiary(el) {
+  el.querySelectorAll('[data-diary-new]').forEach(b => b.addEventListener('click', () => diaryComposer(null)));
+  el.querySelectorAll('[data-diary-edit]').forEach(b => b.addEventListener('click', () => { const d = S.diaryById[b.dataset.diaryEdit]; if (d) diaryComposer(d); }));
+  el.querySelectorAll('[data-diary-del]').forEach(b => b.addEventListener('click', () => {
+    if (!confirm('이 일기를 지울까요? 지운 일기는 되살릴 수 없어요.')) return;
+    busy(b, async () => { await fb.deleteDoc(roomRef('diaries', b.dataset.diaryDel)); toast('일기를 지웠어요'); });
+  }));
+  el.querySelectorAll('[data-diary-view]').forEach(b => b.addEventListener('click', () => viewDiaryImage(b.dataset.diaryView)));
+  el.querySelectorAll('[data-diary-open]').forEach(b => b.addEventListener('click', () => {
+    const wrap = b.closest('.diary-person'), panel = wrap.querySelector('[data-diary-of]');
+    const open = !wrap.classList.contains('open');
+    wrap.classList.toggle('open', open); panel.hidden = !open;
+    if (open && panel.dataset.filled !== '1') {
+      panel.innerHTML = '<p class="muted center small">불러오는 중…</p>';
+      fillDiary(b.dataset.diaryOpen, panel, `${esc(b.dataset.who)}님은 일기를 남기지 않았어요.`);
+    }
+  }));
+  el.querySelector('[data-diary-filter]')?.addEventListener('input', (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    el.querySelectorAll('.diary-person').forEach(p => { p.hidden = q && !p.dataset.name.includes(q); });
+  });
+}
+
 /* ───────────── 새 편지 표시 ───────────── */
 function theirCount(which) {
   const list = which === 'to' ? S.toMsgs : S.fromMsgs, role = which === 'to' ? 'friend' : 'manito';
@@ -1167,17 +1365,14 @@ function bindRoom() {
       forgetRoom(roomId).catch((err) => console.warn('forget room', err?.code || err));
     });
   });
-  $app.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
-    S.tab = b.dataset.tab;
-    $app.querySelectorAll('[data-tab]').forEach(t => t.classList.toggle('on', t === b));
-    renderTabBody();
-  }));
+  $app.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 }
 async function assertNameFree(name) {
   const snap = await fb.getDocs(fb.query(roomCol('members'), fb.where('name', '==', name), fb.limit(2)));
   if (snap.docs.some(d => d.id !== S.user.uid)) throw new Error('이 방에 같은 이름으로 참가한 사람이 있어요. 방을 만든 사람에게 말씀해 주세요.');
 }
 function bindTab(el) {
+  bindDiary(el);
   el.querySelectorAll('[data-compose]').forEach(b => b.addEventListener('click', () => composer(b.dataset.compose, b.dataset.chat)));
   el.querySelectorAll('[data-unwrap]').forEach(w => w.addEventListener('click', () => {
     const opened = lsGet('manito.opened', []); opened.push(w.dataset.unwrap); lsSet('manito.opened', opened.slice(-300));
