@@ -627,7 +627,7 @@ function roomHeader() {
   const steps = [['모집 마감', r.matchAt], ['맞히기 시작', r.guessFrom], ['마감 · 결과 공개', r.endAt]];
   const nowIdx = steps.findIndex(([, t]) => now < ms(t));
   return `<section class="sec room-head">
-    <div class="status-line">${statusPill}<span class="sep"></span><span id="headCount">${cnt ?? '-'}명 참가</span>${r.budget ? `<span class="sep"></span><span>예산 ${esc(r.budget)}</span>` : ''}</div>
+    <div class="status-line">${statusPill}<span class="sep"></span><button type="button" class="count-link" id="headCount" data-act="headMembers" aria-haspopup="dialog">${cnt ?? '-'}명 참가</button>${r.budget ? `<span class="sep"></span><span>예산 ${esc(r.budget)}</span>` : ''}</div>
     <h1 class="display">${esc(r.title)}</h1>
     <div class="countdown" id="countdown"></div>
     <ol class="timeline">${steps.map(([label, t], i) => `<li class="${i < nowIdx || nowIdx < 0 ? 'done' : i === nowIdx ? 'now' : ''}"><span class="tl-label">${label}</span><span class="tl-date">${esc(fmtDay(toDate(t)))} ${esc(fmtTime(toDate(t)))}</span></li>`).join('')}</ol>
@@ -698,8 +698,7 @@ function membersCard() {
   return `<section class="sec"><div class="sec-head"><h2 class="sec-title">참가자 <span id="joinCount">${S.room.matched ? roster().length : S.count ?? '-'}</span>명</h2></div>
     <div id="memberBox"><button class="btn line block" data-act="showMembers">${ico('users')}참가자 명단 보기</button></div></section>`;
 }
-async function showMembers(btn) {
-  const box = document.getElementById('memberBox'); if (!box) return;
+async function loadMembers() {
   let list;
   if (S.room.matched) list = roster().map(r => ({ id: r.u, name: r.n }));
   else {
@@ -709,15 +708,32 @@ async function showMembers(btn) {
     const jc = document.getElementById('joinCount'); if (jc) jc.textContent = S.count;
     const hc = document.getElementById('headCount'); if (hc) hc.textContent = `${S.count}명 참가`;
   }
-  list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-  box.innerHTML = `${list.length > 12 ? '<input type="text" class="filter" data-member-filter placeholder="이름으로 찾기">' : ''}
-    <div class="members">${list.map(m => `<div class="member ${m.id === S.user.uid ? 'me' : ''}" data-name="${esc(m.name.toLowerCase())}">${avatar(m.name, m.id)}<span class="name">${esc(m.name)}</span></div>`).join('') || '<p class="muted">아직 아무도 없어요. 링크를 공유해 보세요.</p>'}</div>
-    ${S.room.matched ? '' : `<div class="textlinks" style="justify-content:flex-start"><button class="linkbtn" data-act="showMembers">${ico('refresh')}새로고침</button></div>`}`;
-  box.querySelector('[data-member-filter]')?.addEventListener('input', (e) => {
+  return list.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+}
+function memberListHTML(list) {
+  return `${list.length > 12 ? '<input type="text" class="filter" data-member-filter placeholder="이름으로 찾기">' : ''}
+    <div class="members">${list.map(m => `<div class="member ${m.id === S.user?.uid ? 'me' : ''}" data-name="${esc(m.name.toLowerCase())}">${avatar(m.name, m.id)}<span class="name">${esc(m.name)}</span></div>`).join('') || '<p class="muted">아직 아무도 없어요. 링크를 공유해 보세요.</p>'}</div>`;
+}
+function bindMemberFilter(el) {
+  el.querySelector('[data-member-filter]')?.addEventListener('input', (e) => {
     const q = e.target.value.trim().toLowerCase();
-    box.querySelectorAll('.member').forEach(m => { m.hidden = q && !m.dataset.name.includes(q); });
+    el.querySelectorAll('.member').forEach(m => { m.hidden = q && !m.dataset.name.includes(q); });
   });
+}
+async function showMembers(btn) {
+  const box = document.getElementById('memberBox'); if (!box) return;
+  const list = await loadMembers();
+  box.innerHTML = `${memberListHTML(list)}
+    ${S.room.matched ? '' : `<div class="textlinks" style="justify-content:flex-start"><button class="linkbtn" data-act="showMembers">${ico('refresh')}새로고침</button></div>`}`;
+  bindMemberFilter(box);
   box.querySelector('[data-act=showMembers]')?.addEventListener('click', (e) => busy(e.currentTarget, () => showMembers()));
+}
+// 머리의 「N명 참가」를 누르면 참가자 명단을 모달로 띄운다
+async function showMembersModal() {
+  try {
+    const list = await loadMembers();
+    openModal(`참가자 ${list.length}명`, memberListHTML(list), bindMemberFilter);
+  } catch (e) { console.error(e); toast(errMsg(e), 3500); }
 }
 
 /* 자동 매칭 */
@@ -1331,6 +1347,7 @@ function bindRoom() {
     copyText(`🎁 [${r.title}] 마니또에 초대합니다!\n아래 링크를 눌러 카톡 대화명과 비밀번호로 가입한 뒤, 방 비밀번호를 넣어 참가해 주세요 💌${pw ? `\n🔑 방 비밀번호: ${pw}` : ''}\n⏰ 참가 마감: ${fmtDate(toDate(r.matchAt))}\n🏁 마니또 마감: ${fmtDate(toDate(r.endAt))}${r.budget ? `\n💰 선물 예산: ${r.budget}` : ''}\n👉 ${shareLink()}`, '초대 메시지를 복사했어요. 카톡방에 붙여 넣으세요!');
   });
   $app.querySelector('[data-act=showMembers]')?.addEventListener('click', (e) => busy(e.currentTarget, () => showMembers()));
+  $app.querySelector('[data-act=headMembers]')?.addEventListener('click', () => showMembersModal());
   $app.querySelector('#joinForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.currentTarget;
